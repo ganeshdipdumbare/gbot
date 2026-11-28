@@ -454,7 +454,7 @@ func TestQueueSteerGroup(t *testing.T) {
 		t.Fatalf("Pip read the wrong steered text: %s", withSteer[0])
 	}
 	pipFirst, cardyQ := item(pip.ID, 0), item(cardy.ID, 0)
-	if cardyQ.StartedAt == nil || pipFirst.FinishedAt == nil || cardyQ.StartedAt.Before(*pipFirst.StartedAt) {
-		t.Fatalf("Cardy's turn: started %v, Pip's %v", cardyQ.StartedAt, pipFirst.StartedAt)
+	if cardyQ.StartedAt == nil || pipFirst.FinishedAt == nil || cardyQ.StartedAt.Before(*pipFirst.FinishedAt) {
+		t.Fatalf("Cardy's turn started %v, before Pip's ended %v", cardyQ.StartedAt, pipFirst.FinishedAt)
 	}
 }

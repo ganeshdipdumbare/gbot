@@ -271,11 +271,13 @@ class LocalBrain(
      * jobs are dropped, since whoever takes them handles them now. Their
      * saved records stay until that is done. With [forBot], only the ones
      * that bot can read mid-run (in a group, each bot's message is its own);
-     * otherwise all of them.
+     * otherwise only the first in line, so a Stop while it runs leaves the
+     * rest waiting where the person can see them.
      */
     private fun takeSteered(chat: String, forBot: String?): List<Pair<String, Work>> {
         val box = inbox[chat] ?: return emptyList()
-        val picked = box.filter { forBot == null || (it.second.botId == forBot && readsMidRun(it.second)) }
+        val picked = if (forBot == null) box.take(1)
+        else box.filter { it.second.botId == forBot && readsMidRun(it.second) }
         if (picked.isEmpty()) return emptyList()
         box.removeAll(picked.toSet())
         for ((qid, _) in picked) {
@@ -341,15 +343,12 @@ class LocalBrain(
                     // Steered messages the run ended before reading go first,
                     // each as a turn of its own.
                     while (true) {
-                        val next = takeSteered(chat, forBot = null)
-                        if (next.isEmpty()) break
-                        for ((q, nw) in next) {
-                            try {
-                                if (nw.durable) db.putQueued(q, now(), json.encodeToString(Work.serializer(), nw.copy(steered = true, tries = nw.tries + 1)))
-                                runOne(chat, nw)
-                            } finally {
-                                if (nw.durable) runCatching { db.removeQueued(q) }
-                            }
+                        val (q, nw) = takeSteered(chat, forBot = null).firstOrNull() ?: break
+                        try {
+                            if (nw.durable) db.putQueued(q, now(), json.encodeToString(Work.serializer(), nw.copy(steered = true, tries = nw.tries + 1)))
+                            runOne(chat, nw)
+                        } finally {
+                            if (nw.durable) runCatching { db.removeQueued(q) }
                         }
                     }
                 } finally {
