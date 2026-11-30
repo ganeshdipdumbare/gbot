@@ -410,7 +410,7 @@ void main() {
     )
     private fun norm(x: Float, y: Float, z: Float): FloatArray { val l = sqrt(x * x + y * y + z * z); return floatArrayOf(x / l, y / l, z / l) }
 
-    private val ground = linear(0xFFB8B0A8L).map { it * 1.85f }.toFloatArray()
+    private val ground = linear(0xFFB8B0A8L).map { it * 1.95f }.toFloatArray()
     private val keyDir = norm(-2.8f, 5.5f, 5.2f)
     private val rimDir = norm(4.2f, 2.8f, -3.5f)
 
@@ -553,14 +553,14 @@ void main() {
         GLES30.glUniformMatrix3fv(u(body, "uNormalM"), 1, false, nm, 0)
         val hue = hues[look.hue] ?: hues.getValue("mint")
         GLES30.glUniform3fv(u(body, "uColor"), 1, linear(hue.body), 0)
-        GLES30.glUniform3f(u(body, "uSky"), 1.85f, 1.85f, 1.85f)
+        GLES30.glUniform3f(u(body, "uSky"), 1.95f, 1.95f, 1.95f)
         GLES30.glUniform3fv(u(body, "uGround"), 1, ground, 0)
         GLES30.glUniform3fv(u(body, "uHemiDir"), 1, viewDir(floatArrayOf(0f, 1f, 0f)), 0)
         GLES30.glUniform3fv(u(body, "uKeyDir"), 1, viewDir(keyDir), 0)
-        GLES30.glUniform3f(u(body, "uKeyColor"), 1.85f, 1.85f, 1.85f)
+        GLES30.glUniform3f(u(body, "uKeyColor"), 1.55f, 1.55f, 1.55f)
         GLES30.glUniform3fv(u(body, "uRimDir"), 1, viewDir(rimDir), 0)
-        GLES30.glUniform3f(u(body, "uRimColor"), 1.15f, 1.15f, 1.15f)
-        GLES30.glUniform1f(u(body, "uRoughness"), 0.32f)
+        GLES30.glUniform3f(u(body, "uRimColor"), 0.95f, 0.95f, 0.95f)
+        GLES30.glUniform1f(u(body, "uRoughness"), 0.72f)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, dfgTex)
         GLES30.glUniform1i(u(body, "uDfg"), 0)

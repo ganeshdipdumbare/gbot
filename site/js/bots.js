@@ -521,7 +521,7 @@ export class Bot {
     this.shadow.position.y = 0.002;
     this.shadow.renderOrder = -1;
     this.pivot = new Group();
-    this.material = new MeshStandardMaterial({ color: this.tint.clone(), vertexColors: true, roughness: 0.32, metalness: 0 });
+    this.material = new MeshStandardMaterial({ color: this.tint.clone(), vertexColors: true, roughness: 0.72, metalness: 0 });
     this.body = new Mesh(new BufferGeometry(), this.material);
     this.body.userData.bot = this;
     this.face = new Group();
@@ -723,11 +723,11 @@ class Stage {
     this.renderer.setClearColor(0x000000, 0);
     this.scene = new Scene();
     this.camera = new PerspectiveCamera(13, 1, 0.1, 200);
-    this.scene.add(new HemisphereLight(0xffffff, 0xb8b0a8, 1.85));
-    const key = new DirectionalLight(0xffffff, 1.85);
+    this.scene.add(new HemisphereLight(0xffffff, 0xb8b0a8, 1.95));
+    const key = new DirectionalLight(0xffffff, 1.55);
     key.position.set(-2.8, 5.5, 5.2);
     this.scene.add(key);
-    const rim = new DirectionalLight(0xffffff, 1.15);
+    const rim = new DirectionalLight(0xffffff, 0.95);
     rim.position.set(4.2, 2.8, -3.5);
     this.scene.add(rim);
 

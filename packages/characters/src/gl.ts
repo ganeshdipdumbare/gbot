@@ -692,15 +692,15 @@ function build(): Rig {
   renderer.setClearColor(0x000000, 0);
 
   const scene = new Scene();
-  scene.add(new HemisphereLight(0xffffff, 0xb8b0a8, 1.85));
-  const key = new DirectionalLight(0xffffff, 1.85);
+  scene.add(new HemisphereLight(0xffffff, 0xb8b0a8, 1.95));
+  const key = new DirectionalLight(0xffffff, 1.55);
   key.position.set(-2.8, 5.5, 5.2);
   scene.add(key);
-  const rim = new DirectionalLight(0xffffff, 1.15);
+  const rim = new DirectionalLight(0xffffff, 0.95);
   rim.position.set(4.2, 2.8, -3.5);
   scene.add(rim);
 
-  const material = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.32, metalness: 0 });
+  const material = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.72, metalness: 0 });
   const body = new Mesh(new BufferGeometry(), material);
   const shadow = new Mesh(
     new PlaneGeometry(1, 1),
