@@ -16,9 +16,12 @@ Compose renderer (`androidx.a2ui.compose`, protocol v0.9). It replaces
 ## Catalog
 
 The catalog is `https://gbot.dev/a2ui/catalogs/phone/v1`. It uses the basic
-catalog's names and properties for these parts: Text, Image, Row, Column, List,
-Card, Divider, Button, TextField, CheckBox, ChoicePicker and Slider. Anything
-else is refused, and the reason goes back to the bot so it can fix the surface.
+catalog's names and properties for Text, Image, Icon, Row, Column, List, Card
+(with an optional semantic `tone`), Tabs, Divider, Button, TextField, CheckBox,
+ChoicePicker and Slider, plus generic display primitives Badge, Stat, Progress
+and Chart so the bot can compose real visual widgets for any domain without
+hardcoded cards. Anything else is refused, and the reason goes back to the bot
+so it can fix the surface.
 
 ## Rules (`local/Surfaces.kt`)
 

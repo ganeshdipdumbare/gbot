@@ -32,11 +32,26 @@ import java.util.concurrent.TimeUnit
  */
 internal const val GLANCE_EXAMPLE =
     """{"title":"Weather","components":[""" +
-        """{"id":"root","component":"Card","child":"c"},""" +
-        """{"id":"c","component":"Column","children":["where","now","more"]},""" +
-        """{"id":"where","component":"Text","text":"Berlin, today","variant":"h4"},""" +
-        """{"id":"now","component":"Text","text":"14°C, light rain","variant":"h1"},""" +
-        """{"id":"more","component":"Text","text":"High 16° · Low 9° · Rain 70% · Wind 12 km/h","variant":"caption"}]}"""
+        """{"id":"root","component":"Card","tone":"cool","child":"c"},""" +
+        """{"id":"c","component":"Column","children":["top","hero","stats","d","fc"]},""" +
+        """{"id":"top","component":"Row","justify":"spaceBetween","align":"center","children":["where","cond"]},""" +
+        """{"id":"where","component":"Text","text":"Berlin · Today","variant":"h4"},""" +
+        """{"id":"cond","component":"Badge","text":"Light rain","tone":"cool","icon":"rain"},""" +
+        """{"id":"hero","component":"Row","justify":"spaceBetween","align":"center","children":["tempCol","ic"]},""" +
+        """{"id":"tempCol","component":"Column","children":["now","hl"]},""" +
+        """{"id":"now","component":"Text","text":"14°C","variant":"h1"},""" +
+        """{"id":"hl","component":"Text","text":"Feels like 12° · H 16° / L 9°","variant":"caption"},""" +
+        """{"id":"ic","component":"Icon","name":"rain","size":"xl","tone":"cool"},""" +
+        """{"id":"stats","component":"Row","children":["s1","s2","s3"]},""" +
+        """{"id":"s1","component":"Stat","label":"Rain","value":"70%","icon":"drop","tone":"cool","weight":1},""" +
+        """{"id":"s2","component":"Stat","label":"Wind","value":"12 km/h","icon":"wind","weight":1},""" +
+        """{"id":"s3","component":"Stat","label":"Humidity","value":"78%","icon":"thermometer","weight":1},""" +
+        """{"id":"d","component":"Divider"},""" +
+        """{"id":"fc","component":"List","direction":"horizontal","children":["d1","d2","d3","d4"]},""" +
+        """{"id":"d1","component":"Stat","label":"Tue","value":"16°","detail":"10°","icon":"partlyCloudy"},""" +
+        """{"id":"d2","component":"Stat","label":"Wed","value":"19°","detail":"11°","icon":"sun","tone":"warm"},""" +
+        """{"id":"d3","component":"Stat","label":"Thu","value":"15°","detail":"9°","icon":"rain","tone":"cool"},""" +
+        """{"id":"d4","component":"Stat","label":"Fri","value":"18°","detail":"10°","icon":"sun","tone":"warm"}]}"""
 
 /** Models sometimes wrap a value in quotes; keep the words, not the quotes. */
 internal fun unquote(s: String): String = plainText(s).removeSurrounding("'").trim()
@@ -242,18 +257,25 @@ fun choiceLines(raw: String, max: Int): List<String> {
         ),
         ToolSchema(
             "show_ui",
-            "Show the person a small screen in the chat, drawn natively from A2UI parts. Use it whenever a card reads better than text: any answer taken in " +
-                "at a glance (weather, a flight, parcel or train status, a score, a route or travel time, an event, a contact, a price, a few key numbers), " +
+            "Show the person a native widget in the chat, built from A2UI parts. Use it whenever a visual widget reads better than text: any answer taken in " +
+                "at a glance (weather, a flight, parcel or train status, a stock or price, a score, a route, an event, a contact, key numbers), " +
                 "a list to compare, a choice or a short form. For a list of 2 to 12 things to compare (hotels, products, places) " +
-                "just give items. For anything else (a glance card, a choice, a short form, a confirmation) give components: a flat list where each has an id, " +
-                "a component type and its properties, containers name their children by id, and one has the id \"root\". Parts: " +
-                "Text{text, variant: h1-h5|body|caption} (a Text may hold [name](https://…) links); Image{url}; Row, Column, List{children:[ids]}; Card{child}; Divider; " +
+                "just give items. For anything else give components: a flat list where each has an id, a component type and its properties, containers name their children by id, and one has the id \"root\". " +
+                "Design a real widget tailored to the data — never a plain box with stacked text lines: pick a matching Card tone, pair a hero h1 figure with an Icon and Badge in a Row (justify: spaceBetween, align: center), " +
+                "put supporting figures in a Row of Stat tiles (weight: 1) or a horizontal List, use Progress for percentages/stages, Chart for trends/series, and Tabs when there are multiple views. " +
+                "Parts (tone is default|accent|warm|cool|good|warn|bad): " +
+                "Card{child, tone}; Row{children:[ids], justify: start|center|end|spaceBetween, align: start|center|end}; Column{children:[ids], justify, align}; " +
+                "List{children:[ids], direction: vertical|horizontal}; Tabs{tabs:[{title, child}]}; Divider; " +
+                "Text{text, variant: h1-h5|body|caption} (h1 is large display text; Text may hold [name](https://…) links); " +
+                "Icon{name: sun|partlyCloudy|cloud|rain|storm|snow|fog|wind|moon|drop|thermometer|flight|train|car|location|globe|check|warning|info|clock|calendar|bell|star|heart|flame|bolt|package|cart|payment|trendUp|trendDown|mail|phone|person|users|home|search|spark|arrowForward or {\"path\":\"24x24 svg\"}, size: sm|md|lg|xl, tone}; " +
+                "Badge{text, tone, icon}; Stat{label, value, detail, tone, icon, weight}; Progress{value: 0..1 or 0..100, label, caption, tone}; " +
+                "Chart{values:[numbers], labels:[strings], variant: line|bar, tone, caption}; Image{url}; " +
                 "Button{child: a Text's id, variant: primary|default|borderless, action}; TextField{label, value}; CheckBox{label, value}; " +
                 "ChoicePicker{label, options:[{label, value}], value, variant: mutuallyExclusive|multipleSelection}; Slider{label, min, max, value}. " +
                 "Put starting values in data and bind inputs to them with {\"path\": \"/name\"}. A button's action is {\"event\": {\"name\": \"book\", \"context\": {\"name\": {\"path\": \"/name\"}}}} " +
                 "to get the person's tap and the values back (you wait for it), or {\"functionCall\": {\"call\": \"openUrl\", \"args\": {\"url\": \"https://…\"}}} to open a page. " +
-                "Links and pictures must be https addresses exactly as a tool gave them. After a card or list, reply in a line or two of prose about what matters; don't repeat every row. " +
-                "A glance card, e.g. weather: $GLANCE_EXAMPLE",
+                "Links and pictures must be https addresses exactly as a tool gave them. After a widget, reply in a line or two of prose about what matters; don't repeat every figure. " +
+                "Example widget: $GLANCE_EXAMPLE",
             uiParams(),
         ),
         ToolSchema("file_list", "List the files in your own folder on this phone.", params()),
@@ -770,7 +792,7 @@ fun choiceLines(raw: String, max: Int): List<String> {
                         put("type", "object")
                         put("properties", buildJsonObject {
                             put("id", buildJsonObject { put("type", "string") })
-                            put("component", buildJsonObject { put("type", "string"); put("description", "Text, Image, Row, Column, List, Card, Divider, Button, TextField, CheckBox, ChoicePicker or Slider") })
+                            put("component", buildJsonObject { put("type", "string"); put("description", "Card, Row, Column, List, Tabs, Divider, Text, Icon, Badge, Stat, Progress, Chart, Image, Button, TextField, CheckBox, ChoicePicker or Slider") })
                         })
                         put("required", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("id"), JsonPrimitive("component"))))
                     })

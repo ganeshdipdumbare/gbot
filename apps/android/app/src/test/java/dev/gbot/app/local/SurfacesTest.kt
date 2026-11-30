@@ -47,7 +47,33 @@ class SurfacesTest {
         assertEquals("Weather", sf.title)
         assertFalse(sf.interactive)
         assertEquals("Card", part(sf, "root")["component"]!!.jsonPrimitive.content)
-        assertEquals("14°C, light rain", part(sf, "now")["text"]!!.jsonPrimitive.content)
+        assertEquals("cool", part(sf, "root")["tone"]!!.jsonPrimitive.content)
+        assertEquals("14°C", part(sf, "now")["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun genericVisualPrimitivesAreValidated() {
+        val sf = Surfaces.build(args("""{"title":"Dashboard","components":[
+            {"id":"root","component":"Card","tone":"good","child":"t"},
+            {"id":"t","component":"Tabs","tabs":[{"title":"Trend","child":"p1"},{"title":"Status","child":"p2"}]},
+            {"id":"p1","component":"Column","children":["hdr","ch"]},
+            {"id":"hdr","component":"Row","justify":"spaceBetween","align":"center","children":["ic","b"]},
+            {"id":"ic","component":"Icon","name":{"path":"M5 12h14"},"size":"lg","tone":"good"},
+            {"id":"b","component":"Badge","text":"+2.4%","tone":"good","icon":"trendUp"},
+            {"id":"ch","component":"Chart","values":[10,12,11,15,18],"labels":["M","T","W","T","F"],"variant":"line","tone":"good"},
+            {"id":"p2","component":"Column","children":["st","pr"]},
+            {"id":"st","component":"Stat","label":"Delivery","value":"On time","detail":"Today 18:00","icon":"package"},
+            {"id":"pr","component":"Progress","value":75,"label":"In transit","caption":"75%","tone":"accent"}]}""")) { null }
+        assertFalse(sf.interactive)
+        assertEquals(10, parts(sf).size)
+
+        assertTrue(rejected("""{"components":[{"id":"root","component":"Icon"}]}""").contains("name"))
+        assertTrue(rejected("""{"components":[{"id":"root","component":"Badge"}]}""").contains("text"))
+        assertTrue(rejected("""{"components":[{"id":"root","component":"Stat","label":"Only label"}]}""").contains("value"))
+        assertTrue(rejected("""{"components":[{"id":"root","component":"Progress"}]}""").contains("value"))
+        assertTrue(rejected("""{"components":[{"id":"root","component":"Chart","values":[1]}]}""").contains("2 to 48"))
+        assertTrue(rejected("""{"components":[{"id":"root","component":"Tabs","tabs":[{"title":"A","child":"missing"}]}]}""").contains("missing"))
+        assertTrue(rejected("""{"components":[{"id":"root","component":"Tabs","tabs":[]}]}""").contains("1 to 6"))
     }
 
     @Test

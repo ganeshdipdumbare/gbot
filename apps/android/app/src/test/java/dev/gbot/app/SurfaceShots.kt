@@ -153,4 +153,41 @@ class SurfaceShots {
         rule.onNodeWithText("Skip").assertExists()
         assertTrue(form.interactive)
     }
+
+    @Test
+    fun aWeatherWidgetComposedFromGenericParts() {
+        val sf = Surfaces.build(Json.parseToJsonElement(dev.gbot.app.local.GLANCE_EXAMPLE).jsonObject) { null }
+        rule.setContent { Page { SurfaceView("w1", sf.spec, live = false, onEvent = { _, _ -> }) } }
+        save("surface-weather")
+        rule.onNodeWithText("Berlin · Today").assertExists()
+        rule.onNodeWithText("14°C").assertExists()
+        rule.onNodeWithText("Light rain").assertExists()
+        rule.onNodeWithText("70%").assertExists()
+    }
+
+    @Test
+    fun aTabbedWidgetWithChartAndProgress() {
+        val sf = Surfaces.build(Json.parseToJsonElement("""{"title":"Portfolio","components":[
+            {"id":"root","component":"Card","tone":"good","child":"col"},
+            {"id":"col","component":"Column","children":["top","tabs"]},
+            {"id":"top","component":"Row","justify":"spaceBetween","align":"center","children":["lbl","delta"]},
+            {"id":"lbl","component":"Text","text":"AAPL · Apple Inc.","variant":"h4"},
+            {"id":"delta","component":"Badge","text":"+2.4%","tone":"good","icon":"trendUp"},
+            {"id":"tabs","component":"Tabs","tabs":[{"title":"Overview","child":"p1"},{"title":"Goal","child":"p2"}]},
+            {"id":"p1","component":"Column","children":["price","ch","stats"]},
+            {"id":"price","component":"Text","text":"${'$'}228.40","variant":"h1"},
+            {"id":"ch","component":"Chart","values":[218.5,221.0,219.8,224.2,226.1,228.4],"labels":["Mon","Tue","Wed","Thu","Fri","Now"],"variant":"line","tone":"good"},
+            {"id":"stats","component":"Row","children":["s1","s2"]},
+            {"id":"s1","component":"Stat","label":"Day High","value":"${'$'}230.10","weight":1},
+            {"id":"s2","component":"Stat","label":"Volume","value":"42.1M","weight":1},
+            {"id":"p2","component":"Column","children":["pr","note"]},
+            {"id":"pr","component":"Progress","value":78,"label":"Target ${'$'}250","caption":"78%","tone":"good"},
+            {"id":"note","component":"Text","text":"Up ${'$'}14.20 over the last 30 days.","variant":"caption"}]}""").jsonObject) { null }
+        rule.setContent { Page { SurfaceView("w2", sf.spec, live = false, onEvent = { _, _ -> }) } }
+        save("surface-widgets")
+        rule.onNodeWithText("${'$'}228.40").assertExists()
+        rule.onNodeWithText("Goal").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Target ${'$'}250").assertExists()
+    }
 }

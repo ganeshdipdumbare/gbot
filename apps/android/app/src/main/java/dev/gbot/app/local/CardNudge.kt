@@ -10,9 +10,9 @@ package dev.gbot.app.local
  */
 object CardNudge {
     const val ASK =
-        "Before you send this: the person takes in facts like these better as a card than as text. " +
-            "Call show_ui now — a glance card (a Card holding a Column: h4 for what it is, h1 for the main value, captions for the details) " +
-            "or items for a list of things to compare — then reply in a line or two of prose that doesn't repeat what the card shows. " +
+        "Before you send this: the person takes in facts like these better as a visual widget than as plain text. " +
+            "Call show_ui now — compose a real widget for this data (a toned Card with a hero Row of h1 + Icon + Badge, a Row of Stat tiles, a Progress bar, a Chart, Tabs, or a horizontal List — not a plain box of text) " +
+            "or items for a list of things to compare — then reply in a line or two of prose that doesn't repeat what the widget shows. " +
             "If this answer really is conversation, an explanation, advice or code, send your reply again unchanged and call nothing."
 
     /**

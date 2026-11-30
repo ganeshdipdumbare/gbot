@@ -57,10 +57,16 @@ object Surfaces {
     val PARTS: Map<String, Set<String>> = mapOf(
         "Text" to setOf("text", "variant"),
         "Image" to setOf("url", "description", "fit", "variant"),
+        "Icon" to setOf("name", "size", "tone"),
+        "Badge" to setOf("text", "tone", "icon"),
+        "Stat" to setOf("label", "value", "detail", "tone", "icon"),
+        "Progress" to setOf("value", "label", "caption", "tone"),
+        "Chart" to setOf("values", "labels", "variant", "tone", "caption"),
         "Row" to setOf("children", "justify", "align"),
         "Column" to setOf("children", "justify", "align"),
         "List" to setOf("children", "direction", "align"),
-        "Card" to setOf("child"),
+        "Card" to setOf("child", "tone"),
+        "Tabs" to setOf("tabs"),
         "Divider" to setOf("axis"),
         "Button" to setOf("child", "variant", "action", "checks"),
         "TextField" to setOf("label", "value", "variant", "validationRegexp", "checks"),
@@ -140,6 +146,29 @@ object Surfaces {
                     val url = (p["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
                         ?: throw Rejected("Image \"$id\" needs url as an https address written out, not a data path.")
                     pictures[id] = url
+                }
+                "Icon" -> {
+                    val name = p["name"]
+                    val ok = (name is JsonPrimitive && name.isString && name.content.isNotBlank()) ||
+                        (name is JsonObject && name.str("path")?.isNotBlank() == true)
+                    if (!ok) throw Rejected("Icon \"$id\" needs name: an icon name (e.g. \"sun\", \"rain\", \"flight\") or {\"path\": \"...\"}.")
+                }
+                "Badge" -> {
+                    if (p["text"] == null || p["text"] is JsonNull) throw Rejected("Badge \"$id\" needs text.")
+                }
+                "Stat" -> {
+                    if (p["label"] == null || p["label"] is JsonNull || p["value"] == null || p["value"] is JsonNull) {
+                        throw Rejected("Stat \"$id\" needs label and value.")
+                    }
+                }
+                "Progress" -> {
+                    if (p["value"] == null || p["value"] is JsonNull) throw Rejected("Progress \"$id\" needs value (0 to 1, or 0 to 100).")
+                }
+                "Chart" -> {
+                    val vals = p["values"] as? JsonArray
+                    if (vals == null || vals.size < 2 || vals.size > 48 || vals.any { (it as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() == null }) {
+                        throw Rejected("Chart \"$id\" needs values: a list of 2 to 48 numbers.")
+                    }
                 }
                 "Button" -> {
                     p["child"] ?: throw Rejected("Button \"$id\" needs child: the id of a Text with its label.")
@@ -301,6 +330,16 @@ object Surfaces {
                 c.str("path") ?: throw Rejected("\"$id\"'s children template needs componentId and path.")
             }
             else -> throw Rejected("\"$id\" lists children as an array of ids.")
+        }
+        if (p.str("component") == "Tabs") {
+            val tabs = p["tabs"] as? JsonArray
+                ?: throw Rejected("Tabs \"$id\" needs tabs: a list of {\"title\": \"...\", \"child\": \"id\"}.")
+            if (tabs.isEmpty() || tabs.size > 6) throw Rejected("Tabs \"$id\" needs 1 to 6 tabs.")
+            for (t in tabs) {
+                val o = t as? JsonObject ?: throw Rejected("Each tab in \"$id\" is {\"title\": \"...\", \"child\": \"id\"}.")
+                if (o["title"] == null || o["title"] is JsonNull) throw Rejected("Each tab in \"$id\" needs a title.")
+                out.add(o.str("child") ?: throw Rejected("Each tab in \"$id\" needs child: the id of a component."))
+            }
         }
         return out
     }

@@ -261,7 +261,11 @@ private fun linksIn(spec: JsonObject): Set<String> =
 /** Our catalog: the parts Surfaces lets through, and the basic functions with a guarded openUrl. */
 private fun phoneCatalog(open: (String) -> Unit): A2uiCatalog = A2uiCatalog(
     catalogId = Surfaces.CATALOG_ID,
-    components = listOf(PText, PImage, PRow, PColumn, PList, PCard, PDivider, PButton, PTextField, PCheckBox, PChoicePicker, PSlider),
+    components = listOf(
+        PText, PImage, PIcon, PBadge, PStat, PProgress, PChart,
+        PRow, PColumn, PList, PTonedCard, PTabs, PDivider,
+        PButton, PTextField, PCheckBox, PChoicePicker, PSlider,
+    ),
     functions = createBasicCatalogFunctions(
         urlOpener = A2uiUrlOpener { open(it) },
         messageFormatter = A2uiMessageFormatter { pattern, locale, args -> android.icu.text.MessageFormat(pattern, locale).format(args) },
@@ -270,7 +274,7 @@ private fun phoneCatalog(open: (String) -> Unit): A2uiCatalog = A2uiCatalog(
 
 /** A child part by reference, with a weight when its parent is a Row or Column. */
 @Composable
-private fun A2uiComponentScope.Child(ref: A2uiComponentReference, modifier: Modifier = Modifier) {
+internal fun A2uiComponentScope.Child(ref: A2uiComponentReference, modifier: Modifier = Modifier) {
     when (val st = observeA2uiComponentState(ref)) {
         is A2uiComponentState.Success -> A2uiComponent(st.component, modifier)
         is A2uiComponentState.Error -> Unit
@@ -292,12 +296,12 @@ private object PText : A2uiBasicCatalogV1.Text {
         val g = LocalG.current
         val ink = LocalInk.current
         val style = when (variant) {
-            A2uiBasicCatalogV1.Text.Variant.H1 -> T.h2.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            A2uiBasicCatalogV1.Text.Variant.H2 -> T.h2.copy(fontSize = 19.sp)
+            A2uiBasicCatalogV1.Text.Variant.H1 -> T.title.copy(fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.8).sp)
+            A2uiBasicCatalogV1.Text.Variant.H2 -> T.h2.copy(fontSize = 22.sp, lineHeight = 26.sp, letterSpacing = (-0.4).sp)
             A2uiBasicCatalogV1.Text.Variant.H3 -> T.h2
             A2uiBasicCatalogV1.Text.Variant.H4 -> T.body.copy(fontWeight = FontWeight.SemiBold)
-            A2uiBasicCatalogV1.Text.Variant.H5 -> T.body.copy(fontWeight = FontWeight.Medium)
-            A2uiBasicCatalogV1.Text.Variant.Caption -> T.small
+            A2uiBasicCatalogV1.Text.Variant.H5 -> T.small.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            A2uiBasicCatalogV1.Text.Variant.Caption -> T.small.copy(fontSize = 12.5.sp, lineHeight = 17.sp)
             else -> T.body
         }
         val color = ink ?: if (variant == A2uiBasicCatalogV1.Text.Variant.Caption) g.ink2 else g.ink
@@ -433,23 +437,12 @@ private object PList : A2uiBasicCatalogV1.List {
         // Inside the chat's own scrolling list: plain layouts, not lazy ones.
         if (direction == A2uiBasicCatalogV1.List.Direction.Horizontal) {
             Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).described(accessibility), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (c in children) Child(c, Modifier.widthIn(max = 260.dp))
+                for (c in children) Child(c, Modifier.widthIn(min = 76.dp, max = 260.dp))
             }
         } else {
             Column(modifier.fillMaxWidth().described(accessibility), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (c in children) Child(c)
             }
-        }
-    }
-}
-
-private object PCard : A2uiBasicCatalogV1.Card {
-    @Composable
-    override fun A2uiComponentScope.TypedContent(childId: String, accessibility: AccessibilityAttributes?, modifier: Modifier) {
-        val g = LocalG.current
-        val shape = RoundedCornerShape(16.dp)
-        Box(modifier.fillMaxWidth().clip(shape).background(g.surface).border(1.dp, g.line, shape).padding(10.dp).described(accessibility)) {
-            Child(A2uiComponentReference(childId))
         }
     }
 }
