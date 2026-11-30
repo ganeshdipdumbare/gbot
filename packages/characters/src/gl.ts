@@ -1,23 +1,30 @@
-// The character in three dimensions: the flat body from parts.ts given a
-// little thickness, lit from above, painted into ordinary 2D canvases.
+// The character in three dimensions: full-depth sculpted 3D bodies with
+// flush curved eyes, lit with a soft satin finish, painted into ordinary
+// 2D canvases.
 //
 // One WebGL context serves every avatar on the page. Each paint renders a
 // single bot into a square corner of the shared drawing buffer and copies
 // it out with drawImage, so a hundred avatars never mean a hundred
 // contexts.
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, DirectionalLight,
+  BufferAttribute, BufferGeometry, CanvasTexture, DirectionalLight,
   Group, HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera,
-  PlaneGeometry, RingGeometry, Scene, Shape, ShapeGeometry, ShapeUtils, Vector2, WebGLRenderer,
+  PlaneGeometry, Scene, WebGLRenderer,
 } from "three";
 import { hues } from "@gbot/ui-tokens";
 import { eyeSizes } from "./parts";
 import { pose, type Mood } from "./pose";
 import type { EyeStyle, Shape as ShapeName, Traits } from "./traits";
 
-const U = 0.01;      // one unit of the 100-box, in world units
-const HALF = 0.19;   // half a body's thickness
-const BEVEL = 0.1;   // how round its edge is
+const U = 0.01;        // one unit of the 100-box, in world units
+const EYE_LIFT = 0.0045; // tiny lift along surface normal so flush eyes never z-fight
+const GAMMA_R = 0.88;  // dome loft radial exponent (plump rounded silhouette)
+const GAMMA_Z = 0.92;  // dome loft depth exponent (smooth curved front/back)
+const SQ_P = 3.4;      // superellipsoid exponent for the rounded cube
+const SQ_C = 0.37;     // half-depth of the rounded cube
+const PILL_HALF_L = 0.2;
+const PILL_R = 0.28;
+const CIRCLE_R = 0.41;
 const GRAVITY = 17;
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -28,6 +35,7 @@ const LIFT = 14 * DEG;
 const clamp = (v: number, a = -1, b = 1) => Math.max(a, Math.min(b, v));
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
+const spow = (v: number, e: number) => (v < 0 ? -Math.pow(-v, e) : Math.pow(v, e));
 
 type Pt = [number, number];
 
@@ -152,9 +160,58 @@ function dedupe(pts: Pt[]): Pt[] {
   return out;
 }
 
+const RADII_BINS = 256;
+
+const shapeMeta: Record<ShapeName, { depth: number; cy?: number }> = {
+  circle: { depth: CIRCLE_R, cy: CIRCLE_R },
+  pill: { depth: PILL_R, cy: PILL_R },
+  square: { depth: SQ_C, cy: 0.4 },
+  triangle: { depth: 0.34, cy: 0.28 },
+  hexagon: { depth: 0.36 },
+  cloud: { depth: 0.34 },
+  arch: { depth: 0.36 },
+  diamond: { depth: 0.34 },
+};
+
+interface OutlineData {
+  shape: ShapeName;
+  pts: Pt[];
+  height: number;
+  width: number;
+  cx: number;
+  cy: number;
+  depth: number;
+  face: Pt;
+  eyeScale: number;
+  radii: Float32Array | null;
+}
+
+function buildRadii(pts: Pt[], cx: number, cy: number): Float32Array {
+  const radii = new Float32Array(RADII_BINS);
+  const n = pts.length;
+  for (let k = 0; k < RADII_BINS; k++) {
+    const a = -Math.PI + (k * TAU) / RADII_BINS;
+    const dx = Math.cos(a), dy = Math.sin(a);
+    let best = Infinity;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], q = pts[(i + 1) % n];
+      const px = p[0] - cx, py = p[1] - cy;
+      const ex = q[0] - p[0], ey = q[1] - p[1];
+      const denom = dx * ey - dy * ex;
+      if (Math.abs(denom) < 1e-9) continue;
+      const t = (px * ey - py * ex) / denom;
+      const u = (px * dy - py * dx) / denom;
+      if (t > 0 && u >= -1e-5 && u <= 1 + 1e-5 && t < best) best = t;
+    }
+    radii[k] = Number.isFinite(best) ? best : 0.35;
+  }
+  return radii;
+}
+
 // The outline standing upright: y up, feet on the floor, centered on x.
-function outline(shape: string) {
-  const b = raw[shape as ShapeName]!;
+function outline(shape: string): OutlineData {
+  const s = (shape in raw ? shape : "circle") as ShapeName;
+  const b = raw[s];
   const pts = dedupe(b.pts);
   let floor = -Infinity;
   for (const p of pts) floor = Math.max(floor, p[1]);
@@ -167,78 +224,77 @@ function outline(shape: string) {
   if (area < 0) flat.reverse();
   let height = 0, width = 0;
   for (const p of flat) { height = Math.max(height, p[1]); width = Math.max(width, Math.abs(p[0])); }
+  const meta = shapeMeta[s];
+  const cx = 0;
+  const cy = meta.cy ?? (s === "cloud" ? (floor - 51) * U : height * 0.5);
+  const analytic = s === "circle" || s === "pill" || s === "square";
   return {
+    shape: s,
     pts: flat,
     height,
     width: width * 2,
+    cx,
+    cy,
+    depth: meta.depth,
     face: [(b.face[0] - 50) * U, (floor - b.face[1]) * U] as Pt,
     eyeScale: b.eyeScale,
+    radii: analytic ? null : buildRadii(flat, cx, cy),
   };
 }
 
-// A flat-faced token with a fully rounded rim. Normals are analytic, so
-// the rim catches light as one smooth curve and meets the face cleanly.
-function pillow(pts: Pt[], height: number): BufferGeometry {
-  const n = pts.length, steps = 7;
-  const dir = pts.map((p, i): [number, number, number] => {
-    const a = pts[(i - 1 + n) % n], c = pts[(i + 1) % n];
-    let e1x = p[0] - a[0], e1y = p[1] - a[1], e2x = c[0] - p[0], e2y = c[1] - p[1];
-    const l1 = Math.hypot(e1x, e1y) || 1, l2 = Math.hypot(e2x, e2y) || 1;
-    e1x /= l1; e1y /= l1; e2x /= l2; e2y /= l2;
-    let mx = e1y + e2y, my = -e1x - e2x;
-    const lm = Math.hypot(mx, my) || 1;
-    mx /= lm; my /= lm;
-    const k = 1 / Math.max(0.72, mx * e1y + my * -e1x);
-    return [mx, my, k] as [number, number, number];
-  });
+function rayRadius(radii: Float32Array, dx: number, dy: number): number {
+  const a = Math.atan2(dy, dx);
+  const f = (((a + Math.PI) / TAU) * RADII_BINS) % RADII_BINS;
+  const i0 = Math.floor(f < 0 ? f + RADII_BINS : f);
+  const i1 = (i0 + 1) % RADII_BINS;
+  const t = f - Math.floor(f);
+  return radii[i0] + (radii[i1] - radii[i0]) * t;
+}
 
-  const profile: [number, number, number, number][] = [];
-  for (let j = 0; j <= steps; j++) {
-    const a = (Math.PI / 2) * (1 - j / steps);
-    profile.push([BEVEL * (Math.cos(a) - 1), HALF - BEVEL + BEVEL * Math.sin(a), Math.cos(a), Math.sin(a)]);
+// Front-hemisphere surface height z(x, y) for any point on a body's face.
+function surfaceZ(o: OutlineData, x: number, y: number): number {
+  const dy = y - o.cy;
+  if (o.shape === "circle") {
+    return Math.sqrt(Math.max(0, CIRCLE_R * CIRCLE_R - x * x - dy * dy));
   }
-  for (let j = 0; j <= steps; j++) {
-    const a = (-Math.PI / 2) * (j / steps);
-    profile.push([BEVEL * (Math.cos(a) - 1), -(HALF - BEVEL) + BEVEL * Math.sin(a), Math.cos(a), Math.sin(a)]);
+  if (o.shape === "pill") {
+    const dx = Math.max(0, Math.abs(x) - PILL_HALF_L);
+    return Math.sqrt(Math.max(0, PILL_R * PILL_R - dx * dx - dy * dy));
   }
+  if (o.shape === "square") {
+    const u = Math.pow(Math.abs(x) / 0.4, SQ_P) + Math.pow(Math.abs(dy) / 0.4, SQ_P);
+    return SQ_C * Math.pow(Math.max(0, 1 - u), 1 / SQ_P);
+  }
+  const dx = x - o.cx;
+  const r = Math.hypot(dx, dy);
+  if (r < 1e-6) return o.depth;
+  const R = rayRadius(o.radii!, dx, dy);
+  const rho = Math.min(0.995, r / R);
+  const cosPhi = Math.pow(rho, 1 / GAMMA_R);
+  const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
+  return o.depth * Math.pow(sinPhi, GAMMA_Z);
+}
 
-  const rings = profile.length;
-  const position = new Float32Array(rings * n * 3);
-  const normal = new Float32Array(rings * n * 3);
-  const color = new Float32Array(rings * n * 3);
-  for (let j = 0; j < rings; j++) {
-    const [r, z, nr, nz] = profile[j];
-    for (let i = 0; i < n; i++) {
-      const o = (j * n + i) * 3;
-      const [mx, my, k] = dir[i];
-      position[o] = pts[i][0] + mx * k * r;
-      position[o + 1] = pts[i][1] + my * k * r;
-      position[o + 2] = z;
-      normal[o] = mx * nr;
-      normal[o + 1] = my * nr;
-      normal[o + 2] = nz;
-      // Light from above, easing into shade below, as on the flat rig.
-      const t = clamp(position[o + 1] / height, 0, 1);
-      const v = 0.8 + 0.2 * t * (2 - t);
-      color[o] = color[o + 1] = color[o + 2] = v;
-    }
-  }
+// Project a 2D face point onto the curved 3D body surface, lifted slightly along the normal.
+function surfacePoint(o: OutlineData, x: number, y: number, out: Float32Array, offset: number) {
+  const z = surfaceZ(o, x, y);
+  const eps = 0.005;
+  const dzdx = (surfaceZ(o, x + eps, y) - surfaceZ(o, x - eps, y)) / (2 * eps);
+  const dzdy = (surfaceZ(o, x, y + eps) - surfaceZ(o, x, y - eps)) / (2 * eps);
+  let nx = -dzdx, ny = -dzdy, nz = 1;
+  const len = Math.hypot(nx, ny, nz) || 1;
+  nx /= len; ny /= len; nz /= len;
+  out[offset] = x + nx * EYE_LIFT;
+  out[offset + 1] = y + ny * EYE_LIFT;
+  out[offset + 2] = z + nz * EYE_LIFT;
+}
 
-  const index: number[] = [];
-  for (let j = 0; j < rings - 1; j++) {
-    for (let i = 0; i < n; i++) {
-      const a = j * n + i, b = j * n + ((i + 1) % n), c = (j + 1) * n + i, d = (j + 1) * n + ((i + 1) % n);
-      index.push(a, c, d, a, d, b);
-    }
-  }
-  const front = pts.map((_, i) => new Vector2(position[i * 3], position[i * 3 + 1]));
-  const back = (rings - 1) * n;
-  for (const [a, b, c] of ShapeUtils.triangulateShape(front, [])) {
-    const ccw = (front[b].x - front[a].x) * (front[c].y - front[a].y) - (front[b].y - front[a].y) * (front[c].x - front[a].x) > 0;
-    const [p, q, r] = ccw ? [a, b, c] : [a, c, b];
-    index.push(p, q, r, back + p, back + r, back + q);
-  }
+function vertexShade(y: number, height: number): number {
+  const t = clamp(y / height, 0, 1);
+  return 0.86 + 0.14 * t * (2 - t);
+}
 
+function finishGeometry(position: Float32Array, normal: Float32Array, color: Float32Array, index: number[]): BufferGeometry {
   const g = new BufferGeometry();
   g.setAttribute("position", new BufferAttribute(position, 3));
   g.setAttribute("normal", new BufferAttribute(normal, 3));
@@ -249,39 +305,291 @@ function pillow(pts: Pt[], height: number): BufferGeometry {
   return g;
 }
 
-function eyeGeometry(style: keyof typeof eyeSizes): ShapeGeometry {
+// True sphere for `circle`.
+function buildSphere(o: OutlineData): BufferGeometry {
+  const segs = 48, rings = 28;
+  const count = (rings + 1) * segs;
+  const position = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  const color = new Float32Array(count * 3);
+  for (let j = 0; j <= rings; j++) {
+    const phi = (Math.PI / 2) * (1 - (2 * j) / rings);
+    const cp = Math.cos(phi), sp = Math.sin(phi);
+    for (let i = 0; i < segs; i++) {
+      const th = (i * TAU) / segs;
+      const nx = cp * Math.cos(th), ny = cp * Math.sin(th), nz = sp;
+      const k = (j * segs + i) * 3;
+      position[k] = CIRCLE_R * nx;
+      position[k + 1] = o.cy + CIRCLE_R * ny;
+      position[k + 2] = CIRCLE_R * nz;
+      normal[k] = nx; normal[k + 1] = ny; normal[k + 2] = nz;
+      const v = vertexShade(position[k + 1], o.height);
+      color[k] = color[k + 1] = color[k + 2] = v;
+    }
+  }
+  const index: number[] = [];
+  for (let j = 0; j < rings; j++) {
+    for (let i = 0; i < segs; i++) {
+      const a = j * segs + i, b = j * segs + ((i + 1) % segs);
+      const c = (j + 1) * segs + i, d = (j + 1) * segs + ((i + 1) % segs);
+      index.push(a, c, d, a, d, b);
+    }
+  }
+  return finishGeometry(position, normal, color, index);
+}
+
+// True horizontal 3D capsule for `pill`.
+function buildCapsule(o: OutlineData): BufferGeometry {
+  const capSteps = 12, cylSteps = 8, radial = 40;
+  const profile: [number, number, number, number][] = [];
+  for (let s = 0; s <= capSteps; s++) {
+    const a = Math.PI - (Math.PI / 2) * (s / capSteps);
+    profile.push([-PILL_HALF_L + PILL_R * Math.cos(a), PILL_R * Math.sin(a), Math.cos(a), Math.sin(a)]);
+  }
+  for (let s = 1; s < cylSteps; s++) {
+    const x = -PILL_HALF_L + (2 * PILL_HALF_L * s) / cylSteps;
+    profile.push([x, PILL_R, 0, 1]);
+  }
+  for (let s = 0; s <= capSteps; s++) {
+    const a = (Math.PI / 2) * (1 - s / capSteps);
+    profile.push([PILL_HALF_L + PILL_R * Math.cos(a), PILL_R * Math.sin(a), Math.cos(a), Math.sin(a)]);
+  }
+  const rings = profile.length;
+  const position = new Float32Array(rings * radial * 3);
+  const normal = new Float32Array(rings * radial * 3);
+  const color = new Float32Array(rings * radial * 3);
+  for (let j = 0; j < rings; j++) {
+    const [x, r, nx, nr] = profile[j];
+    for (let i = 0; i < radial; i++) {
+      const th = (i * TAU) / radial;
+      const ct = Math.cos(th), st = Math.sin(th);
+      const k = (j * radial + i) * 3;
+      position[k] = x;
+      position[k + 1] = o.cy + r * ct;
+      position[k + 2] = r * st;
+      normal[k] = nx; normal[k + 1] = nr * ct; normal[k + 2] = nr * st;
+      const v = vertexShade(position[k + 1], o.height);
+      color[k] = color[k + 1] = color[k + 2] = v;
+    }
+  }
+  const index: number[] = [];
+  for (let j = 0; j < rings - 1; j++) {
+    for (let i = 0; i < radial; i++) {
+      const a = j * radial + i, b = j * radial + ((i + 1) % radial);
+      const c = (j + 1) * radial + i, d = (j + 1) * radial + ((i + 1) % radial);
+      index.push(a, b, d, a, d, c);
+    }
+  }
+  return finishGeometry(position, normal, color, index);
+}
+
+// Plump 3D rounded cube (superellipsoid) for `square`.
+function buildSuperellipsoid(o: OutlineData): BufferGeometry {
+  const segs = 56, rings = 28;
+  const e = 2 / SQ_P;
+  const a = 0.4, b = 0.4, c = SQ_C;
+  const count = (rings + 1) * segs;
+  const position = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  const color = new Float32Array(count * 3);
+  for (let j = 0; j <= rings; j++) {
+    const phi = (Math.PI / 2) * (1 - (2 * j) / rings);
+    const cp = Math.cos(phi), sp = Math.sin(phi);
+    const cpe = spow(cp, e), spe = spow(sp, e);
+    const cpn = spow(cp, 2 - e), spn = spow(sp, 2 - e);
+    for (let i = 0; i < segs; i++) {
+      const th = (i * TAU) / segs;
+      const ct = Math.cos(th), st = Math.sin(th);
+      const k = (j * segs + i) * 3;
+      position[k] = a * cpe * spow(ct, e);
+      position[k + 1] = o.cy + b * cpe * spow(st, e);
+      position[k + 2] = c * spe;
+      if (j === 0) { normal[k] = 0; normal[k + 1] = 0; normal[k + 2] = 1; }
+      else if (j === rings) { normal[k] = 0; normal[k + 1] = 0; normal[k + 2] = -1; }
+      else {
+        let nx = (cpn * spow(ct, 2 - e)) / a;
+        let ny = (cpn * spow(st, 2 - e)) / b;
+        let nz = spn / c;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        normal[k] = nx / l; normal[k + 1] = ny / l; normal[k + 2] = nz / l;
+      }
+      const v = vertexShade(position[k + 1], o.height);
+      color[k] = color[k + 1] = color[k + 2] = v;
+    }
+  }
+  const index: number[] = [];
+  for (let j = 0; j < rings; j++) {
+    for (let i = 0; i < segs; i++) {
+      const p0 = j * segs + i, p1 = j * segs + ((i + 1) % segs);
+      const p2 = (j + 1) * segs + i, p3 = (j + 1) * segs + ((i + 1) % segs);
+      index.push(p0, p2, p3, p0, p3, p1);
+    }
+  }
+  return finishGeometry(position, normal, color, index);
+}
+
+// Star-shaped inflated dome loft for `triangle`, `hexagon`, `cloud`, `arch`, `diamond`.
+function buildDome(o: OutlineData): BufferGeometry {
+  const pts = o.pts;
+  const n = pts.length;
+  const rings = 24;
+  const count = (rings + 1) * n;
+  const position = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  const color = new Float32Array(count * 3);
+  for (let j = 0; j <= rings; j++) {
+    const phi = (Math.PI / 2) * (1 - (2 * j) / rings);
+    const s = Math.pow(Math.max(0, Math.cos(phi)), GAMMA_R);
+    const sp = Math.sin(phi);
+    const z = o.depth * (sp < 0 ? -Math.pow(-sp, GAMMA_Z) : Math.pow(sp, GAMMA_Z));
+    for (let i = 0; i < n; i++) {
+      const k = (j * n + i) * 3;
+      position[k] = o.cx + (pts[i][0] - o.cx) * s;
+      position[k + 1] = o.cy + (pts[i][1] - o.cy) * s;
+      position[k + 2] = z;
+      const v = vertexShade(position[k + 1], o.height);
+      color[k] = color[k + 1] = color[k + 2] = v;
+    }
+  }
+  const index: number[] = [];
+  for (let j = 0; j < rings; j++) {
+    for (let i = 0; i < n; i++) {
+      const a = j * n + i, b = j * n + ((i + 1) % n);
+      const c = (j + 1) * n + i, d = (j + 1) * n + ((i + 1) % n);
+      index.push(a, c, d, a, d, b);
+    }
+  }
+  // Smooth area-weighted vertex normals across the closed loft.
+  for (let t = 0; t < index.length; t += 3) {
+    const ia = index[t] * 3, ib = index[t + 1] * 3, ic = index[t + 2] * 3;
+    const abx = position[ib] - position[ia], aby = position[ib + 1] - position[ia + 1], abz = position[ib + 2] - position[ia + 2];
+    const acx = position[ic] - position[ia], acy = position[ic + 1] - position[ia + 1], acz = position[ic + 2] - position[ia + 2];
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+    normal[ia] += nx; normal[ia + 1] += ny; normal[ia + 2] += nz;
+    normal[ib] += nx; normal[ib + 1] += ny; normal[ib + 2] += nz;
+    normal[ic] += nx; normal[ic + 1] += ny; normal[ic + 2] += nz;
+  }
+  for (let i = 0; i < count; i++) {
+    const k = i * 3;
+    if (i < n) { normal[k] = 0; normal[k + 1] = 0; normal[k + 2] = 1; }
+    else if (i >= rings * n) { normal[k] = 0; normal[k + 1] = 0; normal[k + 2] = -1; }
+    else {
+      const l = Math.hypot(normal[k], normal[k + 1], normal[k + 2]) || 1;
+      normal[k] /= l; normal[k + 1] /= l; normal[k + 2] /= l;
+    }
+  }
+  return finishGeometry(position, normal, color, index);
+}
+
+function sculpt(o: OutlineData): BufferGeometry {
+  if (o.shape === "circle") return buildSphere(o);
+  if (o.shape === "pill") return buildCapsule(o);
+  if (o.shape === "square") return buildSuperellipsoid(o);
+  return buildDome(o);
+}
+
+// ---------- 2D eye templates projected flush onto the 3D surface ----------
+
+interface FlatTemplate {
+  xy: Float32Array;
+  index: Uint16Array;
+}
+
+function eyeTemplate(style: keyof typeof eyeSizes): FlatTemplate {
   const [w, h] = eyeSizes[style].map((v) => v * U);
   const r = Math.min(w, h) / 2, x = w / 2, y = h / 2;
-  const s = new Shape();
-  s.moveTo(-x + r, -y);
-  s.lineTo(x - r, -y);
-  s.absarc(x - r, -y + r, r, -Math.PI / 2, 0, false);
-  s.lineTo(x, y - r);
-  s.absarc(x - r, y - r, r, 0, Math.PI / 2, false);
-  s.lineTo(-x + r, y);
-  s.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI, false);
-  s.lineTo(-x, -y + r);
-  s.absarc(-x + r, -y + r, r, Math.PI, Math.PI * 1.5, false);
-  return new ShapeGeometry(s, 10);
+  const rim: Pt[] = [];
+  const segs = 8;
+  const corner = (cx: number, cy: number, from: number) => {
+    for (let s = 0; s <= segs; s++) {
+      const a = from + ((Math.PI / 2) * s) / segs;
+      rim.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+    }
+  };
+  corner(x - r, -y + r, -Math.PI / 2);
+  corner(x - r, y - r, 0);
+  corner(-x + r, y - r, Math.PI / 2);
+  corner(-x + r, -y + r, Math.PI);
+
+  // Center + mid ring (0.55) + outer rim so curved triangles hug the body smoothly.
+  const n = rim.length;
+  const xy = new Float32Array((1 + 2 * n) * 2);
+  for (let i = 0; i < n; i++) {
+    const mid = (1 + i) * 2, out = (1 + n + i) * 2;
+    xy[mid] = rim[i][0] * 0.55; xy[mid + 1] = rim[i][1] * 0.55;
+    xy[out] = rim[i][0]; xy[out + 1] = rim[i][1];
+  }
+  const idx: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    const m0 = 1 + i, m1 = 1 + next;
+    const o0 = 1 + n + i, o1 = 1 + n + next;
+    idx.push(0, m0, m1);
+    idx.push(m0, o0, o1, m0, o1, m1);
+  }
+  return { xy, index: new Uint16Array(idx) };
 }
 
 // The closed, smiling eye of a bot that has just finished something.
 const SMILE_R = 7.4 * U, SMILE_T = 3 * U, SMILE_A = 19 * DEG;
-let smileParts: { ring: RingGeometry; cap: CircleGeometry } | null = null;
-function smile(material: MeshBasicMaterial): Group {
-  smileParts ||= {
-    ring: new RingGeometry(SMILE_R - SMILE_T, SMILE_R + SMILE_T, 24, 1, SMILE_A, Math.PI - 2 * SMILE_A),
-    cap: new CircleGeometry(SMILE_T, 16),
-  };
-  const g = new Group();
-  g.add(new Mesh(smileParts.ring, material));
-  for (const a of [SMILE_A, Math.PI - SMILE_A]) {
-    const cap = new Mesh(smileParts.cap, material);
-    cap.position.set(Math.cos(a) * SMILE_R, Math.sin(a) * SMILE_R, 0);
-    g.add(cap);
+function smileTemplate(): FlatTemplate {
+  const xy: number[] = [];
+  const idx: number[] = [];
+  const drop = -5.4 * U;
+  const segs = 24;
+  for (let s = 0; s <= segs; s++) {
+    const a = SMILE_A + ((Math.PI - 2 * SMILE_A) * s) / segs;
+    for (const rr of [SMILE_R - SMILE_T, SMILE_R + SMILE_T]) {
+      xy.push(rr * Math.cos(a), rr * Math.sin(a) + drop);
+    }
   }
-  for (const m of g.children) m.position.y -= 5.4 * U;
-  return g;
+  for (let s = 0; s < segs; s++) {
+    const i0 = s * 2;
+    idx.push(i0, i0 + 1, i0 + 3, i0, i0 + 3, i0 + 2);
+  }
+  for (const a of [SMILE_A, Math.PI - SMILE_A]) {
+    const cx = Math.cos(a) * SMILE_R, cy = Math.sin(a) * SMILE_R + drop;
+    const c = xy.length / 2;
+    xy.push(cx, cy);
+    for (let s = 0; s < 16; s++) {
+      const t = (TAU * s) / 16;
+      xy.push(cx + SMILE_T * Math.cos(t), cy + SMILE_T * Math.sin(t));
+    }
+    for (let s = 0; s < 16; s++) idx.push(c, c + 1 + s, c + 1 + ((s + 1) % 16));
+  }
+  return { xy: new Float32Array(xy), index: new Uint16Array(idx) };
+}
+
+function dynamicMesh(tpl: FlatTemplate, material: MeshBasicMaterial): Mesh {
+  const g = new BufferGeometry();
+  const pos = new Float32Array((tpl.xy.length / 2) * 3);
+  g.setAttribute("position", new BufferAttribute(pos, 3));
+  g.setIndex(new BufferAttribute(tpl.index, 1));
+  const m = new Mesh(g, material);
+  m.frustumCulled = false;
+  return m;
+}
+
+function projectEye(
+  mesh: Mesh, tpl: FlatTemplate, o: OutlineData,
+  fx: number, fy: number, ex: number, ey: number,
+  sx: number, sy: number, rot: number, lidsY: number,
+) {
+  const attr = mesh.geometry.getAttribute("position") as BufferAttribute;
+  const out = attr.array as Float32Array;
+  const xy = tpl.xy;
+  const cr = Math.cos(rot), sr = Math.sin(rot);
+  const count = xy.length / 2;
+  for (let i = 0; i < count; i++) {
+    const ux = xy[i * 2] * sx;
+    const uy = xy[i * 2 + 1] * sy;
+    const rx = ux * cr - uy * sr;
+    const ry = ux * sr + uy * cr;
+    surfacePoint(o, fx + ex + rx, fy + (ey + ry) * lidsY, out, i * 3);
+  }
+  attr.needsUpdate = true;
 }
 
 let shadowTexture: CanvasTexture | null = null;
@@ -318,10 +626,11 @@ interface Rig {
   shadow: Mesh;
   pivot: Group;
   face: Group;
-  lids: Group;
   open: Mesh[];
-  shut: Group[];
-  outline: ReturnType<typeof outline>;
+  shut: Mesh[];
+  openTpl: FlatTemplate;
+  shutTpl: FlatTemplate;
+  outline: OutlineData;
   shape: string;
   hue: string;
   eyes: string;
@@ -350,15 +659,15 @@ function build(): Rig {
   renderer.setClearColor(0x000000, 0);
 
   const scene = new Scene();
-  scene.add(new HemisphereLight(0xffffff, 0xcfc8bd, 2.35));
-  const key = new DirectionalLight(0xffffff, 1.55);
-  key.position.set(-2.5, 6, 5);
+  scene.add(new HemisphereLight(0xffffff, 0xb8b0a8, 1.85));
+  const key = new DirectionalLight(0xffffff, 1.85);
+  key.position.set(-2.8, 5.5, 5.2);
   scene.add(key);
-  const rim = new DirectionalLight(0xffffff, 0.5);
-  rim.position.set(4, 2, -3);
+  const rim = new DirectionalLight(0xffffff, 1.15);
+  rim.position.set(4.2, 2.8, -3.5);
   scene.add(rim);
 
-  const material = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.52, metalness: 0 });
+  const material = new MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.32, metalness: 0 });
   const body = new Mesh(new BufferGeometry(), material);
   const shadow = new Mesh(
     new PlaneGeometry(1, 1),
@@ -369,37 +678,33 @@ function build(): Rig {
   shadow.renderOrder = -1;
   const pivot = new Group();
   const face = new Group();
-  const lids = new Group();
-  face.add(lids);
   pivot.add(body, face);
   scene.add(shadow, pivot);
 
+  const openTpl = cached("e:dot", () => eyeTemplate("dot"));
+  const shutTpl = cached("smile", () => smileTemplate());
+  const eyeMaterial = new MeshBasicMaterial({ color: EYE });
+  const open: Mesh[] = [];
+  const shut: Mesh[] = [];
+  for (let i = 0; i < 2; i++) {
+    const o = dynamicMesh(openTpl, eyeMaterial);
+    const s = dynamicMesh(shutTpl, eyeMaterial);
+    s.visible = false;
+    open.push(o);
+    shut.push(s);
+    face.add(o, s);
+  }
   return {
-    scene, camera: new PerspectiveCamera(13, 1, 0.1, 200), renderer, canvas, body, material, shadow, pivot, face, lids,
-    open: [], shut: [], outline: outline("circle"), shape: "circle", hue: "mint", eyes: "",
-    eyeMaterial: new MeshBasicMaterial({ color: EYE }),
+    scene, camera: new PerspectiveCamera(13, 1, 0.1, 200), renderer, canvas, body, material, shadow, pivot, face,
+    open, shut, openTpl, shutTpl,
+    outline: outline("circle"), shape: "", hue: "", eyes: "dot",
+    eyeMaterial,
   };
 }
 
 function setEyes(r: Rig, style: string) {
   r.eyes = style;
-  r.lids.clear();
-  const s = r.outline.eyeScale;
-  const gap = 12 * s * U;
-  r.open = [];
-  r.shut = [];
-  for (const side of [-1, 1]) {
-    const open = new Mesh(cached(`e:${style}`, () => eyeGeometry(style as EyeStyle)), r.eyeMaterial);
-    const shut = smile(r.eyeMaterial);
-    open.userData.x = side * gap;
-    shut.position.x = side * gap;
-    shut.scale.setScalar(s);
-    shut.visible = false;
-    r.open.push(open);
-    r.shut.push(shut);
-    r.lids.add(open, shut);
-  }
-  r.face.position.set(r.outline.face[0], r.outline.face[1], HALF + 0.003);
+  r.openTpl = cached(`e:${style}`, () => eyeTemplate(style as EyeStyle));
 }
 
 function setShape(r: Rig, shape: string, eyes: string) {
@@ -407,22 +712,19 @@ function setShape(r: Rig, shape: string, eyes: string) {
   if (fresh) {
     r.shape = shape;
     r.outline = cached(`o:${shape}`, () => outline(shape));
-    r.body.geometry = cached(`b:${shape}`, () => pillow(r.outline.pts, r.outline.height));
-    r.shadow.userData.w = shape === "pill" ? 0.86 : shape === "triangle" || shape === "arch" ? 0.92 : 0.78;
+    r.body.geometry = cached(`b:${shape}`, () => sculpt(r.outline));
+    r.shadow.userData.w = shape === "pill" ? 0.88 : shape === "triangle" || shape === "arch" ? 0.92 : 0.82;
   }
-  // The eyes sit off the face line, so a new body moves them too.
-  if (fresh || r.eyes !== eyes) setEyes(r, eyes);
+  if (r.eyes !== eyes) setEyes(r, eyes);
 }
 
 // Fit the camera so the body fills the square, seen a little from above.
-// The flat rig leaves 3 units of its 106-unit box as margin, so the body
-// covers about 94% of the avatar here too.
 function frame(r: Rig) {
-  const { height, width } = r.outline;
-  const tall = height * Math.cos(LIFT) + (2 * HALF + BEVEL) * Math.sin(LIFT);
-  const extent = Math.max(tall, width + BEVEL) / 0.78;
+  const { height, width, depth } = r.outline;
+  const tall = height * Math.cos(LIFT) + 2 * depth * Math.sin(LIFT);
+  const extent = Math.max(tall, width) / 0.78;
   const dist = extent / (2 * Math.tan(6.5 * DEG));
-  const cy = height * 0.53;
+  const cy = height * 0.51;
   r.camera.position.set(0, cy + Math.sin(LIFT) * dist, Math.cos(LIFT) * dist);
   r.camera.lookAt(0, cy, 0);
   r.camera.updateProjectionMatrix();
@@ -450,6 +752,7 @@ export interface Anim {
   lean: number;
   lift: number;
   blink: number;
+  lids: number;
   nextBlink: number;
   happy: number;
   eye: { tx: number; ty: number; sx: number; sy: number; rot: number }[];
@@ -461,7 +764,7 @@ export function newAnim(): Anim {
   return {
     mood: "idle", gaze: { x: 0, y: 0 }, gazeTo: { x: 0, y: 0 }, gazeRate: rand(5, 9),
     phase: rand(0, 10), t: 0, driftAt: rand(0.4, 2.4), y: 0, vy: 0, air: false,
-    squash: 0, squashV: 0, lean: 0, lift: 0, blink: 0, nextBlink: rand(1, 4), happy: 0,
+    squash: 0, squashV: 0, lean: 0, lift: 0, blink: 0, lids: 1, nextBlink: rand(1, 4), happy: 0,
     eye: [-1, 1].map(() => ({ tx: 0, ty: 0, sx: 1, sy: 1, rot: 0 })),
     hopAt: -1, hopPower: 3.2,
   };
@@ -559,16 +862,16 @@ function update(a: Anim, dt: number, t: number, still: boolean) {
   const sx = 1 + q * 0.62 + breathe * 0.009;
   r.pivot.scale.set(sx, sy, sx);
   r.pivot.position.y = a.y + a.lift * 0.035 * r.outline.height;
-  r.pivot.rotation.set(-a.gaze.y * 0.2, a.gaze.x * 0.3, a.lean - a.gaze.x * 0.03);
+  r.pivot.rotation.set(-a.gaze.y * 0.24, a.gaze.x * 0.35, a.lean - a.gaze.x * 0.03);
 
   const h = clamp(a.y / 1.6, 0, 1);
   const w = (r.shadow.userData.w as number) * (1 - h * 0.35) * sx;
-  r.shadow.scale.set(w, w * 0.8, 1);
+  const shadowRatio = clamp((2 * r.outline.depth) / r.outline.width, 0.72, 1.0);
+  r.shadow.scale.set(w, w * shadowRatio, 1);
   (r.shadow.material as MeshBasicMaterial).opacity = 0.2 * (1 - h * 0.75);
 
-  const [fx, fy] = r.outline.face;
-  r.face.position.x = fx + a.gaze.x * 3 * U + scan;
-  r.face.position.y = fy + a.gaze.y * 2 * U;
+  const fx = r.outline.face[0] + a.gaze.x * 3 * U + scan;
+  const fy = r.outline.face[1] + a.gaze.y * 2 * U;
 
   if (!still && mood !== "sleepy") {
     a.nextBlink -= dt;
@@ -578,11 +881,12 @@ function update(a: Anim, dt: number, t: number, still: boolean) {
     }
   }
   a.blink = Math.max(0, a.blink - dt);
-  r.lids.scale.y += ((a.blink > 0 ? 0.1 : 1) - r.lids.scale.y) * ease(60, dt);
+  a.lids += ((a.blink > 0 ? 0.1 : 1) - a.lids) * ease(60, dt);
 
   const happy = mood === "done";
   a.happy += ((happy ? 1 : 0) - a.happy) * ease(16, dt);
   const s = r.outline.eyeScale;
+  const gap = 12 * s * U;
   const k = ease(still ? 1000 : 15, dt);
   ([-1, 1] as const).forEach((side, i) => {
     const to = pose(mood, side, a.gaze.x * 2.4, a.gaze.y * 1.6);
@@ -593,11 +897,19 @@ function update(a: Anim, dt: number, t: number, still: boolean) {
     e.sy += (to.sy - e.sy) * k;
     e.rot += (to.rot - e.rot) * k;
     const open = r.open[i], shut = r.shut[i];
-    open.position.set(open.userData.x + (e.tx + a.gaze.x * 2.4) * U, -(e.ty - a.gaze.y * 1.6) * U, 0);
-    open.rotation.z = -e.rot * DEG;
-    open.scale.set(e.sx * s, e.sy * s * (1 - a.happy), 1);
     open.visible = a.happy < 0.96;
     shut.visible = a.happy > 0.5;
+    if (open.visible) {
+      projectEye(
+        open, r.openTpl, r.outline, fx, fy,
+        side * gap + (e.tx + a.gaze.x * 2.4) * U,
+        -(e.ty - a.gaze.y * 1.6) * U,
+        e.sx * s, e.sy * s * (1 - a.happy), -e.rot * DEG, a.lids,
+      );
+    }
+    if (shut.visible) {
+      projectEye(shut, r.shutTpl, r.outline, fx, fy, side * gap, 0, s, s, 0, a.lids);
+    }
   });
 }
 

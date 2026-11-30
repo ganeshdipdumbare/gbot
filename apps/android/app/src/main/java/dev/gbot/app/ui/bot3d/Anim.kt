@@ -160,11 +160,12 @@ internal class Anim(var pulse: Pulse) {
         f.sy = 1 - q - breathe * 0.012f
         f.sx = 1 + q * 0.62f + breathe * 0.009f
         f.y = y + lift * 0.035f * o.height
-        f.rx = -gy * 0.2f; f.ry = gx * 0.3f; f.rz = lean - gx * 0.03f
+        f.rx = -gy * 0.24f; f.ry = gx * 0.35f; f.rz = lean - gx * 0.03f
 
         val hh = clamp(y / 1.6f, 0f, 1f)
         val w = shadowBase * (1 - hh * 0.35f) * f.sx
-        f.shadowW = w; f.shadowD = w * 0.8f
+        val shadowRatio = clamp(2f * o.depth / o.width, 0.72f, 1f)
+        f.shadowW = w; f.shadowD = w * shadowRatio
         f.shadowA = 0.2f * (1 - hh * 0.75f)
 
         f.faceX = o.faceX + gx * 3 * U + scan
@@ -201,7 +202,7 @@ internal class Anim(var pulse: Pulse) {
 
 /** How wide the floor shadow is under each body, as the web rig sets it. */
 internal fun shadowBase(shape: String) = when (shape) {
-    "pill" -> 0.86f
+    "pill" -> 0.88f
     "triangle", "arch" -> 0.92f
-    else -> 0.78f
+    else -> 0.82f
 }

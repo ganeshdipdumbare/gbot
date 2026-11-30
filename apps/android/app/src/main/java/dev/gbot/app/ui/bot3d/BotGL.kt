@@ -128,7 +128,7 @@ internal object BotGL {
         if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return false
         fbSize = 0; msFbo = 0; outFbo = 0; rb.fill(0)
         programs()
-        meshes.clear(); flats.clear()
+        meshes.clear(); flats.clear(); eyes.clear()
         return true
     }
 
@@ -235,9 +235,9 @@ void main() {
 
     private const val FLAT_VS = """#version 300 es
 uniform mat4 uMvp;
-in vec2 aXy;
+in vec3 aPos;
 out vec2 vUv;
-void main() { vUv = aXy + 0.5; gl_Position = uMvp * vec4(aXy, 0.0, 1.0); }"""
+void main() { vUv = aPos.xy + 0.5; gl_Position = uMvp * vec4(aPos, 1.0); }"""
 
     private const val FLAT_FS = """#version 300 es
 precision mediump float;
@@ -287,7 +287,7 @@ void main() {
     private fun programs() {
         loc.clear()
         body = program(BODY_VS, BODY_FS, listOf("aPos", "aNormal", "aShade"))
-        flat = program(FLAT_VS, FLAT_FS, listOf("aXy"))
+        flat = program(FLAT_VS, FLAT_FS, listOf("aPos"))
         val t = IntArray(1)
         GLES30.glGenTextures(1, t, 0)
         dfgTex = t[0]
@@ -301,15 +301,21 @@ void main() {
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        val b = IntArray(1)
+        GLES30.glGenBuffers(1, b, 0)
+        eyeVbo = b[0]
     }
 
     // ---------- buffers ----------
 
     private class Gpu(val vbo: Int, val ibo: Int, val count: Int)
+    private class EyeBuf(val tpl: Flat, val ibo: Int, val count: Int)
 
+    private var eyeVbo = 0
     private val outlines = HashMap<String, Outline>()
     private val meshes = HashMap<String, Gpu>()
     private val flats = HashMap<String, Gpu>()
+    private val eyes = HashMap<String, EyeBuf>()
 
     fun outlineOf(shape: String): Outline = synchronized(outlines) { outlines.getOrPut(shape) { outline(shape) } }
 
@@ -327,9 +333,24 @@ void main() {
         return Gpu(b[0], b[1], index.size)
     }
 
-    private fun bodyMesh(shape: String) = meshes.getOrPut(shape) { pillow(outlineOf(shape)).let { upload(it.verts, it.index) } }
-    private fun flatMesh(key: String, make: () -> Flat) = flats.getOrPut(key) { make().let { upload(it.xy, it.index) } }
-    private val unitQuad by lazy { Flat(floatArrayOf(-0.5f, -0.5f, 0.5f, -0.5f, 0.5f, 0.5f, -0.5f, 0.5f), shortArrayOf(0, 1, 2, 0, 2, 3)) }
+    private fun uploadIndex(index: ShortArray): Int {
+        val b = IntArray(1)
+        GLES30.glGenBuffers(1, b, 0)
+        val sb: ShortBuffer = ByteBuffer.allocateDirect(index.size * 2).order(ByteOrder.nativeOrder()).asShortBuffer().put(index)
+        sb.flip()
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, b[0])
+        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, index.size * 2, sb, GLES30.GL_STATIC_DRAW)
+        return b[0]
+    }
+
+    private fun bodyMesh(shape: String) = meshes.getOrPut(shape) { sculpt(outlineOf(shape)).let { upload(it.verts, it.index) } }
+    private fun eyeBuf(key: String, make: () -> Flat) = eyes.getOrPut(key) {
+        val tpl = make()
+        EyeBuf(tpl, uploadIndex(tpl.index), tpl.index.size)
+    }
+    private fun quadMesh() = flats.getOrPut("quad") {
+        upload(floatArrayOf(-0.5f, -0.5f, 0f, 0.5f, -0.5f, 0f, 0.5f, 0.5f, 0f, -0.5f, 0.5f, 0f), shortArrayOf(0, 1, 2, 0, 2, 3))
+    }
 
     private var fbSize = 0
     private var msFbo = 0
@@ -389,9 +410,9 @@ void main() {
     )
     private fun norm(x: Float, y: Float, z: Float): FloatArray { val l = sqrt(x * x + y * y + z * z); return floatArrayOf(x / l, y / l, z / l) }
 
-    private val ground = linear(0xFFCFC8BDL).map { it * 2.35f }.toFloatArray()
-    private val keyDir = norm(-2.5f, 6f, 5f)
-    private val rimDir = norm(4f, 2f, -3f)
+    private val ground = linear(0xFFB8B0A8L).map { it * 1.85f }.toFloatArray()
+    private val keyDir = norm(-2.8f, 5.5f, 5.2f)
+    private val rimDir = norm(4.2f, 2.8f, -3.5f)
 
     private val view = FloatArray(16); private val proj = FloatArray(16)
     private val model = FloatArray(16); private val mv = FloatArray(16); private val tmp = FloatArray(16); private val mvp = FloatArray(16)
@@ -478,10 +499,10 @@ void main() {
         if (!framebuffers(px)) return false
 
         // Fit the camera so the body fills the square, seen a little from above.
-        val tall = o.height * cos(LIFT) + (2 * HALF + BEVEL) * sin(LIFT)
-        val extent = max(tall, o.width + BEVEL) / 0.78f
+        val tall = o.height * cos(LIFT) + 2f * o.depth * sin(LIFT)
+        val extent = max(tall, o.width) / 0.78f
         val dist = extent / (2 * tan(6.5f * DEG))
-        val cy = o.height * 0.53f
+        val cy = o.height * 0.51f
         Matrix.setLookAtM(view, 0, 0f, cy + sin(LIFT) * dist, cos(LIFT) * dist, 0f, cy, 0f, 0f, 1f, 0f)
         Matrix.perspectiveM(proj, 0, 13f, 1f, 0.1f, 200f)
         // Flip y, so the read-back rows come out top first.
@@ -508,7 +529,7 @@ void main() {
         Matrix.translateM(model, 0, 0f, 0.002f, 0f)
         Matrix.rotateM(model, 0, -90f, 1f, 0f, 0f)
         Matrix.scaleM(model, 0, f.shadowW, f.shadowD, 1f)
-        drawFlat(flatMesh("quad") { unitQuad }, 0f, 0f, 0f, f.shadowA, shadow = true)
+        drawFlat(quadMesh(), 0f, 0f, 0f, f.shadowA, shadow = true)
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
 
@@ -532,14 +553,14 @@ void main() {
         GLES30.glUniformMatrix3fv(u(body, "uNormalM"), 1, false, nm, 0)
         val hue = hues[look.hue] ?: hues.getValue("mint")
         GLES30.glUniform3fv(u(body, "uColor"), 1, linear(hue.body), 0)
-        GLES30.glUniform3f(u(body, "uSky"), 2.35f, 2.35f, 2.35f)
+        GLES30.glUniform3f(u(body, "uSky"), 1.85f, 1.85f, 1.85f)
         GLES30.glUniform3fv(u(body, "uGround"), 1, ground, 0)
         GLES30.glUniform3fv(u(body, "uHemiDir"), 1, viewDir(floatArrayOf(0f, 1f, 0f)), 0)
         GLES30.glUniform3fv(u(body, "uKeyDir"), 1, viewDir(keyDir), 0)
-        GLES30.glUniform3f(u(body, "uKeyColor"), 1.55f, 1.55f, 1.55f)
+        GLES30.glUniform3f(u(body, "uKeyColor"), 1.85f, 1.85f, 1.85f)
         GLES30.glUniform3fv(u(body, "uRimDir"), 1, viewDir(rimDir), 0)
-        GLES30.glUniform3f(u(body, "uRimColor"), 0.5f, 0.5f, 0.5f)
-        GLES30.glUniform1f(u(body, "uRoughness"), 0.52f)
+        GLES30.glUniform3f(u(body, "uRimColor"), 1.15f, 1.15f, 1.15f)
+        GLES30.glUniform1f(u(body, "uRoughness"), 0.32f)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, dfgTex)
         GLES30.glUniform1i(u(body, "uDfg"), 0)
@@ -553,27 +574,22 @@ void main() {
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, m.count, GLES30.GL_UNSIGNED_SHORT, 0)
         for (a in 1..2) GLES30.glDisableVertexAttribArray(a)
 
-        // The face: two eyes, open or smiling shut.
+        // The face: two flush curved eyes projected onto the 3D surface.
         GLES30.glUseProgram(flat)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
-        val face = FloatArray(16)
-        Matrix.translateM(face, 0, pivot, 0, f.faceX, f.faceY, HALF + 0.003f)
-        Matrix.scaleM(face, 0, 1f, f.lids, 1f)
-        val eye = flatMesh("e:${look.eyes}") { eyeGeometry(look.eyes) }
-        val smile = flatMesh("smile") { smileGeometry() }
-        val ec = srgb(EYE)
+        System.arraycopy(pivot, 0, model, 0, 16)
+        val eye = eyeBuf("e:${look.eyes}") { eyeGeometry(look.eyes) }
+        val smile = eyeBuf("smile") { smileGeometry() }
+        val ec = srgb(hue.eye)
         val gap = 12 * f.eyeScale * U
         for (i in 0..1) {
             if (f.open) {
-                Matrix.translateM(model, 0, face, 0, f.eyeX[i], f.eyeY[i], 0f)
-                Matrix.rotateM(model, 0, f.eyeRot[i] / DEG, 0f, 0f, 1f)
-                Matrix.scaleM(model, 0, f.eyeSX[i], f.eyeSY[i], 1f)
-                drawFlat(eye, ec[0], ec[1], ec[2], 1f)
+                val verts = projectEye(eye.tpl, o, f.faceX, f.faceY, f.eyeX[i], f.eyeY[i], f.eyeSX[i], f.eyeSY[i], f.eyeRot[i], f.lids)
+                drawEye(eye, verts, ec[0], ec[1], ec[2])
             }
             if (f.shut) {
-                Matrix.translateM(model, 0, face, 0, (if (i == 0) -1 else 1) * gap, 0f, 0f)
-                Matrix.scaleM(model, 0, f.eyeScale, f.eyeScale, 1f)
-                drawFlat(smile, ec[0], ec[1], ec[2], 1f)
+                val verts = projectEye(smile.tpl, o, f.faceX, f.faceY, (if (i == 0) -1 else 1) * gap, 0f, f.eyeScale, f.eyeScale, 0f, f.lids)
+                drawEye(smile, verts, ec[0], ec[1], ec[2])
             }
         }
 
@@ -591,6 +607,22 @@ void main() {
 
     private fun srgb(argb: Long) = floatArrayOf(((argb shr 16) and 0xff) / 255f, ((argb shr 8) and 0xff) / 255f, (argb and 0xff) / 255f)
 
+    private var eyeScratch: FloatBuffer? = null
+
+    private fun drawEye(e: EyeBuf, verts: FloatArray, r: Float, gg: Float, b: Float) {
+        var fb = eyeScratch
+        if (fb == null || fb.capacity() < verts.size) {
+            fb = ByteBuffer.allocateDirect(verts.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            eyeScratch = fb
+        }
+        fb.clear()
+        fb.put(verts)
+        fb.flip()
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, eyeVbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, verts.size * 4, fb, GLES30.GL_DYNAMIC_DRAW)
+        drawFlat(Gpu(eyeVbo, e.ibo, e.count), r, gg, b, 1f)
+    }
+
     private fun drawFlat(g: Gpu, r: Float, gg: Float, b: Float, a: Float, shadow: Boolean = false) {
         Matrix.multiplyMM(mvp, 0, vp, 0, model, 0)
         GLES30.glUniformMatrix4fv(u(flat, "uMvp"), 1, false, mvp, 0)
@@ -599,7 +631,7 @@ void main() {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, g.vbo)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, g.ibo)
         GLES30.glEnableVertexAttribArray(0)
-        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 8, 0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 12, 0)
         GLES30.glDrawElements(GLES30.GL_TRIANGLES, g.count, GLES30.GL_UNSIGNED_SHORT, 0)
     }
 }

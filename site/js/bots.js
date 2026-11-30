@@ -1,18 +1,24 @@
-// The crew, in three dimensions. Each bot is the flat character from the
-// app given a little thickness: the same outline inflated into a soft
-// token, the same pill eyes, the same moods. Nothing here is a model
-// file; every body is built from the outline in shapes.js.
+// The crew, in three dimensions. Full-depth sculpted 3D bodies with flush
+// curved eyes and a soft satin finish, matching packages/characters/src/gl.ts.
+// Nothing here is a model file; every body is built from the outlines in shapes.js.
 
 import {
-  BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, DirectionalLight, Group,
+  BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, Group,
   HemisphereLight, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry,
-  Raycaster, RingGeometry, Scene, Shape, ShapeGeometry, ShapeUtils, Vector2, Vector3, WebGLRenderer,
+  Raycaster, Scene, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { EYE, bodies, eyeSizes, hues, pose } from "./shapes.js";
 
 const U = 0.01;        // one unit of the 100-box, in world units
-const HALF = 0.19;     // half a body's thickness
-const BEVEL = 0.1;     // how round its edge is
+const EYE_LIFT = 0.0045;
+const GAMMA_R = 0.88;
+const GAMMA_Z = 0.92;
+const SQ_P = 3.4;
+const SQ_C = 0.37;
+const PILL_HALF_L = 0.2;
+const PILL_R = 0.28;
+const CIRCLE_R = 0.41;
+const RADII_BINS = 256;
 const GRAVITY = 17;
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -20,12 +26,47 @@ const DEG = Math.PI / 180;
 const clamp = (v, a = -1, b = 1) => Math.max(a, Math.min(b, v));
 const ease = (rate, dt) => 1 - Math.exp(-rate * dt);
 const rand = (a, b) => a + Math.random() * (b - a);
+const spow = (v, e) => (v < 0 ? -Math.pow(-v, e) : Math.pow(v, e));
 
 // ---------- geometry ----------
 
+const shapeMeta = {
+  circle: { depth: CIRCLE_R, cy: CIRCLE_R },
+  pill: { depth: PILL_R, cy: PILL_R },
+  square: { depth: SQ_C, cy: 0.4 },
+  triangle: { depth: 0.34, cy: 0.28 },
+  hexagon: { depth: 0.36 },
+  cloud: { depth: 0.34 },
+  arch: { depth: 0.36 },
+  diamond: { depth: 0.34 },
+};
+
+function buildRadii(pts, cx, cy) {
+  const radii = new Float32Array(RADII_BINS);
+  const n = pts.length;
+  for (let k = 0; k < RADII_BINS; k++) {
+    const a = -Math.PI + (k * TAU) / RADII_BINS;
+    const dx = Math.cos(a), dy = Math.sin(a);
+    let best = Infinity;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i], q = pts[(i + 1) % n];
+      const px = p[0] - cx, py = p[1] - cy;
+      const ex = q[0] - p[0], ey = q[1] - p[1];
+      const denom = dx * ey - dy * ex;
+      if (Math.abs(denom) < 1e-9) continue;
+      const t = (px * ey - py * ex) / denom;
+      const u = (px * dy - py * dx) / denom;
+      if (t > 0 && u >= -1e-5 && u <= 1 + 1e-5 && t < best) best = t;
+    }
+    radii[k] = Number.isFinite(best) ? best : 0.35;
+  }
+  return radii;
+}
+
 // The outline standing upright: y up, feet on the floor, centered on x.
 function outline(shape) {
-  const b = bodies[shape];
+  const s = shape in bodies ? shape : "circle";
+  const b = bodies[s];
   let floor = -Infinity;
   for (const p of b.pts) floor = Math.max(floor, p[1]);
   const pts = b.pts.map(([x, y]) => [(x - 50) * U, (floor - y) * U]);
@@ -35,74 +76,75 @@ function outline(shape) {
     area += a[0] * c[1] - c[0] * a[1];
   }
   if (area < 0) pts.reverse();
-  let height = 0;
-  for (const p of pts) height = Math.max(height, p[1]);
-  return { pts, height, face: [(b.face[0] - 50) * U, (floor - b.face[1]) * U], eyeScale: b.eyeScale };
+  let height = 0, width = 0;
+  for (const p of pts) { height = Math.max(height, p[1]); width = Math.max(width, Math.abs(p[0])); }
+  const meta = shapeMeta[s];
+  const cx = 0;
+  const cy = meta.cy ?? (s === "cloud" ? (floor - 51) * U : height * 0.5);
+  const analytic = s === "circle" || s === "pill" || s === "square";
+  return {
+    shape: s,
+    pts,
+    height,
+    width: width * 2,
+    cx,
+    cy,
+    depth: meta.depth,
+    face: [(b.face[0] - 50) * U, (floor - b.face[1]) * U],
+    eyeScale: b.eyeScale,
+    radii: analytic ? null : buildRadii(pts, cx, cy),
+  };
 }
 
-// A flat-faced token with a fully rounded rim. Normals are analytic, so
-// the rim catches light as one smooth curve and meets the face cleanly.
-function pillow(pts, height) {
-  const n = pts.length;
-  const steps = 7;
-  const dir = pts.map((p, i) => {
-    const a = pts[(i - 1 + n) % n], c = pts[(i + 1) % n];
-    let e1x = p[0] - a[0], e1y = p[1] - a[1], e2x = c[0] - p[0], e2y = c[1] - p[1];
-    const l1 = Math.hypot(e1x, e1y) || 1, l2 = Math.hypot(e2x, e2y) || 1;
-    e1x /= l1; e1y /= l1; e2x /= l2; e2y /= l2;
-    let mx = e1y + e2y, my = -e1x - e2x;
-    const lm = Math.hypot(mx, my) || 1;
-    mx /= lm; my /= lm;
-    // Keep the inset an even distance from both edges at a corner.
-    const k = 1 / Math.max(0.72, mx * e1y + my * -e1x);
-    return [mx, my, k];
-  });
+function rayRadius(radii, dx, dy) {
+  const a = Math.atan2(dy, dx);
+  const f = (((a + Math.PI) / TAU) * RADII_BINS) % RADII_BINS;
+  const i0 = Math.floor(f < 0 ? f + RADII_BINS : f);
+  const i1 = (i0 + 1) % RADII_BINS;
+  const t = f - Math.floor(f);
+  return radii[i0] + (radii[i1] - radii[i0]) * t;
+}
 
-  const profile = [];
-  for (let j = 0; j <= steps; j++) {
-    const a = (Math.PI / 2) * (1 - j / steps);
-    profile.push([BEVEL * (Math.cos(a) - 1), HALF - BEVEL + BEVEL * Math.sin(a), Math.cos(a), Math.sin(a)]);
+function surfaceZ(o, x, y) {
+  const dy = y - o.cy;
+  if (o.shape === "circle") return Math.sqrt(Math.max(0, CIRCLE_R * CIRCLE_R - x * x - dy * dy));
+  if (o.shape === "pill") {
+    const dx = Math.max(0, Math.abs(x) - PILL_HALF_L);
+    return Math.sqrt(Math.max(0, PILL_R * PILL_R - dx * dx - dy * dy));
   }
-  for (let j = 0; j <= steps; j++) {
-    const a = (-Math.PI / 2) * (j / steps);
-    profile.push([BEVEL * (Math.cos(a) - 1), -(HALF - BEVEL) + BEVEL * Math.sin(a), Math.cos(a), Math.sin(a)]);
+  if (o.shape === "square") {
+    const u = Math.pow(Math.abs(x) / 0.4, SQ_P) + Math.pow(Math.abs(dy) / 0.4, SQ_P);
+    return SQ_C * Math.pow(Math.max(0, 1 - u), 1 / SQ_P);
   }
+  const dx = x - o.cx;
+  const r = Math.hypot(dx, dy);
+  if (r < 1e-6) return o.depth;
+  const R = rayRadius(o.radii, dx, dy);
+  const rho = Math.min(0.995, r / R);
+  const cosPhi = Math.pow(rho, 1 / GAMMA_R);
+  const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
+  return o.depth * Math.pow(sinPhi, GAMMA_Z);
+}
 
-  const rings = profile.length;
-  const position = new Float32Array(rings * n * 3);
-  const normal = new Float32Array(rings * n * 3);
-  const color = new Float32Array(rings * n * 3);
-  for (let j = 0; j < rings; j++) {
-    const [r, z, nr, nz] = profile[j];
-    for (let i = 0; i < n; i++) {
-      const o = (j * n + i) * 3;
-      const [mx, my, k] = dir[i];
-      const x = pts[i][0] + mx * k * r, y = pts[i][1] + my * k * r;
-      position[o] = x; position[o + 1] = y; position[o + 2] = z;
-      normal[o] = mx * nr; normal[o + 1] = my * nr; normal[o + 2] = nz;
-      // Light from above, easing into shade below, as on the flat rig.
-      const t = clamp(y / height, 0, 1);
-      const v = 0.8 + 0.2 * t * (2 - t);
-      color[o] = v; color[o + 1] = v; color[o + 2] = v;
-    }
-  }
+function surfacePoint(o, x, y, out, offset) {
+  const z = surfaceZ(o, x, y);
+  const eps = 0.005;
+  const dzdx = (surfaceZ(o, x + eps, y) - surfaceZ(o, x - eps, y)) / (2 * eps);
+  const dzdy = (surfaceZ(o, x, y + eps) - surfaceZ(o, x, y - eps)) / (2 * eps);
+  let nx = -dzdx, ny = -dzdy, nz = 1;
+  const len = Math.hypot(nx, ny, nz) || 1;
+  nx /= len; ny /= len; nz /= len;
+  out[offset] = x + nx * EYE_LIFT;
+  out[offset + 1] = y + ny * EYE_LIFT;
+  out[offset + 2] = z + nz * EYE_LIFT;
+}
 
-  const index = [];
-  for (let j = 0; j < rings - 1; j++) {
-    for (let i = 0; i < n; i++) {
-      const a = j * n + i, b = j * n + ((i + 1) % n), c = (j + 1) * n + i, d = (j + 1) * n + ((i + 1) % n);
-      index.push(a, c, d, a, d, b);
-    }
-  }
-  const front = [];
-  for (let i = 0; i < n; i++) front.push(new Vector2(position[i * 3], position[i * 3 + 1]));
-  const back = (rings - 1) * n;
-  for (const [a, b, c] of ShapeUtils.triangulateShape(front, [])) {
-    const ccw = (front[b].x - front[a].x) * (front[c].y - front[a].y) - (front[b].y - front[a].y) * (front[c].x - front[a].x) > 0;
-    const [p, q, r] = ccw ? [a, b, c] : [a, c, b];
-    index.push(p, q, r, back + p, back + r, back + q);
-  }
+function vertexShade(y, height) {
+  const t = clamp(y / height, 0, 1);
+  return 0.86 + 0.14 * t * (2 - t);
+}
 
+function finishGeometry(position, normal, color, index) {
   const g = new BufferGeometry();
   g.setAttribute("position", new BufferAttribute(position, 3));
   g.setAttribute("normal", new BufferAttribute(normal, 3));
@@ -112,40 +154,269 @@ function pillow(pts, height) {
   return g;
 }
 
-function eyeGeometry(style) {
+function buildSphere(o) {
+  const segs = 48, rings = 28;
+  const count = (rings + 1) * segs;
+  const position = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  const color = new Float32Array(count * 3);
+  for (let j = 0; j <= rings; j++) {
+    const phi = (Math.PI / 2) * (1 - (2 * j) / rings);
+    const cp = Math.cos(phi), sp = Math.sin(phi);
+    for (let i = 0; i < segs; i++) {
+      const th = (i * TAU) / segs;
+      const nx = cp * Math.cos(th), ny = cp * Math.sin(th), nz = sp;
+      const k = (j * segs + i) * 3;
+      position[k] = CIRCLE_R * nx;
+      position[k + 1] = o.cy + CIRCLE_R * ny;
+      position[k + 2] = CIRCLE_R * nz;
+      normal[k] = nx; normal[k + 1] = ny; normal[k + 2] = nz;
+      const v = vertexShade(position[k + 1], o.height);
+      color[k] = color[k + 1] = color[k + 2] = v;
+    }
+  }
+  const index = [];
+  for (let j = 0; j < rings; j++) {
+    for (let i = 0; i < segs; i++) {
+      const a = j * segs + i, b = j * segs + ((i + 1) % segs);
+      const c = (j + 1) * segs + i, d = (j + 1) * segs + ((i + 1) % segs);
+      index.push(a, c, d, a, d, b);
+    }
+  }
+  return finishGeometry(position, normal, color, index);
+}
+
+function buildCapsule(o) {
+  const capSteps = 12, cylSteps = 8, radial = 40;
+  const profile = [];
+  for (let s = 0; s <= capSteps; s++) {
+    const a = Math.PI - (Math.PI / 2) * (s / capSteps);
+    profile.push([-PILL_HALF_L + PILL_R * Math.cos(a), PILL_R * Math.sin(a), Math.cos(a), Math.sin(a)]);
+  }
+  for (let s = 1; s < cylSteps; s++) {
+    const x = -PILL_HALF_L + (2 * PILL_HALF_L * s) / cylSteps;
+    profile.push([x, PILL_R, 0, 1]);
+  }
+  for (let s = 0; s <= capSteps; s++) {
+    const a = (Math.PI / 2) * (1 - s / capSteps);
+    profile.push([PILL_HALF_L + PILL_R * Math.cos(a), PILL_R * Math.sin(a), Math.cos(a), Math.sin(a)]);
+  }
+  const rings = profile.length;
+  const position = new Float32Array(rings * radial * 3);
+  const normal = new Float32Array(rings * radial * 3);
+  const color = new Float32Array(rings * radial * 3);
+  for (let j = 0; j < rings; j++) {
+    const [x, r, nx, nr] = profile[j];
+    for (let i = 0; i < radial; i++) {
+      const th = (i * TAU) / radial;
+      const ct = Math.cos(th), st = Math.sin(th);
+      const k = (j * radial + i) * 3;
+      position[k] = x;
+      position[k + 1] = o.cy + r * ct;
+      position[k + 2] = r * st;
+      normal[k] = nx; normal[k + 1] = nr * ct; normal[k + 2] = nr * st;
+      const v = vertexShade(position[k + 1], o.height);
+      color[k] = color[k + 1] = color[k + 2] = v;
+    }
+  }
+  const index = [];
+  for (let j = 0; j < rings - 1; j++) {
+    for (let i = 0; i < radial; i++) {
+      const a = j * radial + i, b = j * radial + ((i + 1) % radial);
+      const c = (j + 1) * radial + i, d = (j + 1) * radial + ((i + 1) % radial);
+      index.push(a, b, d, a, d, c);
+    }
+  }
+  return finishGeometry(position, normal, color, index);
+}
+
+function buildSuperellipsoid(o) {
+  const segs = 56, rings = 28;
+  const e = 2 / SQ_P;
+  const a = 0.4, b = 0.4, c = SQ_C;
+  const count = (rings + 1) * segs;
+  const position = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  const color = new Float32Array(count * 3);
+  for (let j = 0; j <= rings; j++) {
+    const phi = (Math.PI / 2) * (1 - (2 * j) / rings);
+    const cp = Math.cos(phi), sp = Math.sin(phi);
+    const cpe = spow(cp, e), spe = spow(sp, e);
+    const cpn = spow(cp, 2 - e), spn = spow(sp, 2 - e);
+    for (let i = 0; i < segs; i++) {
+      const th = (i * TAU) / segs;
+      const ct = Math.cos(th), st = Math.sin(th);
+      const k = (j * segs + i) * 3;
+      position[k] = a * cpe * spow(ct, e);
+      position[k + 1] = o.cy + b * cpe * spow(st, e);
+      position[k + 2] = c * spe;
+      if (j === 0) { normal[k] = 0; normal[k + 1] = 0; normal[k + 2] = 1; }
+      else if (j === rings) { normal[k] = 0; normal[k + 1] = 0; normal[k + 2] = -1; }
+      else {
+        const nx = (cpn * spow(ct, 2 - e)) / a;
+        const ny = (cpn * spow(st, 2 - e)) / b;
+        const nz = spn / c;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        normal[k] = nx / l; normal[k + 1] = ny / l; normal[k + 2] = nz / l;
+      }
+      const v = vertexShade(position[k + 1], o.height);
+      color[k] = color[k + 1] = color[k + 2] = v;
+    }
+  }
+  const index = [];
+  for (let j = 0; j < rings; j++) {
+    for (let i = 0; i < segs; i++) {
+      const p0 = j * segs + i, p1 = j * segs + ((i + 1) % segs);
+      const p2 = (j + 1) * segs + i, p3 = (j + 1) * segs + ((i + 1) % segs);
+      index.push(p0, p2, p3, p0, p3, p1);
+    }
+  }
+  return finishGeometry(position, normal, color, index);
+}
+
+function buildDome(o) {
+  const pts = o.pts, n = pts.length, rings = 24;
+  const count = (rings + 1) * n;
+  const position = new Float32Array(count * 3);
+  const normal = new Float32Array(count * 3);
+  const color = new Float32Array(count * 3);
+  for (let j = 0; j <= rings; j++) {
+    const phi = (Math.PI / 2) * (1 - (2 * j) / rings);
+    const s = Math.pow(Math.max(0, Math.cos(phi)), GAMMA_R);
+    const sp = Math.sin(phi);
+    const z = o.depth * (sp < 0 ? -Math.pow(-sp, GAMMA_Z) : Math.pow(sp, GAMMA_Z));
+    for (let i = 0; i < n; i++) {
+      const k = (j * n + i) * 3;
+      position[k] = o.cx + (pts[i][0] - o.cx) * s;
+      position[k + 1] = o.cy + (pts[i][1] - o.cy) * s;
+      position[k + 2] = z;
+      const v = vertexShade(position[k + 1], o.height);
+      color[k] = color[k + 1] = color[k + 2] = v;
+    }
+  }
+  const index = [];
+  for (let j = 0; j < rings; j++) {
+    for (let i = 0; i < n; i++) {
+      const a = j * n + i, b = j * n + ((i + 1) % n);
+      const c = (j + 1) * n + i, d = (j + 1) * n + ((i + 1) % n);
+      index.push(a, c, d, a, d, b);
+    }
+  }
+  for (let t = 0; t < index.length; t += 3) {
+    const ia = index[t] * 3, ib = index[t + 1] * 3, ic = index[t + 2] * 3;
+    const abx = position[ib] - position[ia], aby = position[ib + 1] - position[ia + 1], abz = position[ib + 2] - position[ia + 2];
+    const acx = position[ic] - position[ia], acy = position[ic + 1] - position[ia + 1], acz = position[ic + 2] - position[ia + 2];
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+    normal[ia] += nx; normal[ia + 1] += ny; normal[ia + 2] += nz;
+    normal[ib] += nx; normal[ib + 1] += ny; normal[ib + 2] += nz;
+    normal[ic] += nx; normal[ic + 1] += ny; normal[ic + 2] += nz;
+  }
+  for (let i = 0; i < count; i++) {
+    const k = i * 3;
+    if (i < n) { normal[k] = 0; normal[k + 1] = 0; normal[k + 2] = 1; }
+    else if (i >= rings * n) { normal[k] = 0; normal[k + 1] = 0; normal[k + 2] = -1; }
+    else {
+      const l = Math.hypot(normal[k], normal[k + 1], normal[k + 2]) || 1;
+      normal[k] /= l; normal[k + 1] /= l; normal[k + 2] /= l;
+    }
+  }
+  return finishGeometry(position, normal, color, index);
+}
+
+function sculpt(o) {
+  if (o.shape === "circle") return buildSphere(o);
+  if (o.shape === "pill") return buildCapsule(o);
+  if (o.shape === "square") return buildSuperellipsoid(o);
+  return buildDome(o);
+}
+
+function eyeTemplate(style) {
   const [w, h] = eyeSizes[style].map((v) => v * U);
   const r = Math.min(w, h) / 2, x = w / 2, y = h / 2;
-  const s = new Shape();
-  s.moveTo(-x + r, -y);
-  s.lineTo(x - r, -y);
-  s.absarc(x - r, -y + r, r, -Math.PI / 2, 0, false);
-  s.lineTo(x, y - r);
-  s.absarc(x - r, y - r, r, 0, Math.PI / 2, false);
-  s.lineTo(-x + r, y);
-  s.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI, false);
-  s.lineTo(-x, -y + r);
-  s.absarc(-x + r, -y + r, r, Math.PI, Math.PI * 1.5, false);
-  return new ShapeGeometry(s, 10);
+  const rim = [];
+  const segs = 8;
+  const corner = (cx, cy, from) => {
+    for (let s = 0; s <= segs; s++) {
+      const a = from + ((Math.PI / 2) * s) / segs;
+      rim.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+    }
+  };
+  corner(x - r, -y + r, -Math.PI / 2);
+  corner(x - r, y - r, 0);
+  corner(-x + r, y - r, Math.PI / 2);
+  corner(-x + r, -y + r, Math.PI);
+  const n = rim.length;
+  const xy = new Float32Array((1 + 2 * n) * 2);
+  for (let i = 0; i < n; i++) {
+    const mid = (1 + i) * 2, out = (1 + n + i) * 2;
+    xy[mid] = rim[i][0] * 0.55; xy[mid + 1] = rim[i][1] * 0.55;
+    xy[out] = rim[i][0]; xy[out + 1] = rim[i][1];
+  }
+  const idx = [];
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    const m0 = 1 + i, m1 = 1 + next;
+    const o0 = 1 + n + i, o1 = 1 + n + next;
+    idx.push(0, m0, m1, m0, o0, o1, m0, o1, m1);
+  }
+  return { xy, index: new Uint16Array(idx) };
 }
 
 // The closed, smiling eye of a bot that has just finished something.
 const SMILE_R = 7.4 * U, SMILE_T = 3 * U, SMILE_A = 19 * DEG;
-let smileParts;
-function smile(material) {
-  smileParts ||= {
-    ring: new RingGeometry(SMILE_R - SMILE_T, SMILE_R + SMILE_T, 24, 1, SMILE_A, Math.PI - 2 * SMILE_A),
-    cap: new CircleGeometry(SMILE_T, 16),
-  };
-  const g = new Group();
-  g.add(new Mesh(smileParts.ring, material));
-  for (const a of [SMILE_A, Math.PI - SMILE_A]) {
-    const cap = new Mesh(smileParts.cap, material);
-    cap.position.set(Math.cos(a) * SMILE_R, Math.sin(a) * SMILE_R, 0);
-    g.add(cap);
+function smileTemplate() {
+  const xy = [], idx = [];
+  const drop = -5.4 * U;
+  const segs = 24;
+  for (let s = 0; s <= segs; s++) {
+    const a = SMILE_A + ((Math.PI - 2 * SMILE_A) * s) / segs;
+    for (const rr of [SMILE_R - SMILE_T, SMILE_R + SMILE_T]) {
+      xy.push(rr * Math.cos(a), rr * Math.sin(a) + drop);
+    }
   }
-  // Sit the arc where the open eye was.
-  for (const m of g.children) m.position.y -= 5.4 * U;
-  return g;
+  for (let s = 0; s < segs; s++) {
+    const i0 = s * 2;
+    idx.push(i0, i0 + 1, i0 + 3, i0, i0 + 3, i0 + 2);
+  }
+  for (const a of [SMILE_A, Math.PI - SMILE_A]) {
+    const cx = Math.cos(a) * SMILE_R, cy = Math.sin(a) * SMILE_R + drop;
+    const c = xy.length / 2;
+    xy.push(cx, cy);
+    for (let s = 0; s < 16; s++) {
+      const t = (TAU * s) / 16;
+      xy.push(cx + SMILE_T * Math.cos(t), cy + SMILE_T * Math.sin(t));
+    }
+    for (let s = 0; s < 16; s++) idx.push(c, c + 1 + s, c + 1 + ((s + 1) % 16));
+  }
+  return { xy: new Float32Array(xy), index: new Uint16Array(idx) };
+}
+
+function dynamicMesh(tpl, material) {
+  const g = new BufferGeometry();
+  const pos = new Float32Array((tpl.xy.length / 2) * 3);
+  g.setAttribute("position", new BufferAttribute(pos, 3));
+  g.setIndex(new BufferAttribute(tpl.index, 1));
+  const m = new Mesh(g, material);
+  m.frustumCulled = false;
+  return m;
+}
+
+function projectEye(mesh, tpl, o, fx, fy, ex, ey, sx, sy, rot, lidsY) {
+  const attr = mesh.geometry.getAttribute("position");
+  const out = attr.array;
+  const xy = tpl.xy;
+  const cr = Math.cos(rot), sr = Math.sin(rot);
+  const count = xy.length / 2;
+  for (let i = 0; i < count; i++) {
+    const ux = xy[i * 2] * sx;
+    const uy = xy[i * 2 + 1] * sy;
+    const rx = ux * cr - uy * sr;
+    const ry = ux * sr + uy * cr;
+    surfacePoint(o, fx + ex + rx, fy + (ey + ry) * lidsY, out, i * 3);
+  }
+  attr.needsUpdate = true;
 }
 
 let shadowTexture;
@@ -201,6 +472,7 @@ export class Bot {
     this.hover = 0;
     this.hovered = false;
     this.blink = 0;
+    this.lidsY = 1;
     this.nextBlink = rand(1, 4);
     this.happy = 0;
     this.jumpAt = -1;
@@ -217,12 +489,22 @@ export class Bot {
     this.shadow.position.y = 0.002;
     this.shadow.renderOrder = -1;
     this.pivot = new Group();
-    this.material = new MeshStandardMaterial({ color: this.tint.clone(), vertexColors: true, roughness: 0.52, metalness: 0 });
+    this.material = new MeshStandardMaterial({ color: this.tint.clone(), vertexColors: true, roughness: 0.32, metalness: 0 });
     this.body = new Mesh(new BufferGeometry(), this.material);
     this.body.userData.bot = this;
     this.face = new Group();
-    this.lids = new Group();
-    this.face.add(this.lids);
+    this.openTpl = cached("e:dot", () => eyeTemplate("dot"));
+    this.shutTpl = cached("smile", () => smileTemplate());
+    this.open = [];
+    this.shut = [];
+    for (let i = 0; i < 2; i++) {
+      const open = dynamicMesh(this.openTpl, eyeMaterial);
+      const shut = dynamicMesh(this.shutTpl, eyeMaterial);
+      shut.visible = false;
+      this.open.push(open);
+      this.shut.push(shut);
+      this.face.add(open, shut);
+    }
     this.pivot.add(this.body, this.face);
     this.root.add(this.shadow, this.pivot);
     this.setLook({ shape, hue, eyes });
@@ -232,34 +514,17 @@ export class Bot {
     if (shape !== this.shape) {
       this.shape = shape;
       this.outline = cached(`o:${shape}`, () => outline(shape));
-      this.body.geometry = cached(`b:${shape}`, () => pillow(this.outline.pts, this.outline.height));
-      this.eyes = null;
+      this.body.geometry = cached(`b:${shape}`, () => sculpt(this.outline));
     }
     if (eyes !== this.eyes) {
       this.eyes = eyes;
-      this.lids.clear();
-      const s = this.outline.eyeScale;
-      const gap = 12 * s * U;
-      this.open = [];
-      this.shut = [];
-      for (const side of [-1, 1]) {
-        const open = new Mesh(cached(`e:${eyes}`, () => eyeGeometry(eyes)), eyeMaterial);
-        const shut = smile(eyeMaterial);
-        open.userData.x = shut.userData.x = side * gap;
-        shut.position.x = side * gap;
-        shut.scale.setScalar(s);
-        shut.visible = false;
-        this.open.push(open);
-        this.shut.push(shut);
-        this.lids.add(open, shut);
-      }
-      this.face.position.set(this.outline.face[0], this.outline.face[1], HALF + 0.003);
+      this.openTpl = cached(`e:${eyes}`, () => eyeTemplate(eyes));
     }
     if (hue !== this.hue) {
       this.hue = hue;
       this.tint.set(hues[hue]);
     }
-    this.shadow.userData.w = this.shape === "pill" ? 0.86 : this.shape === "triangle" || this.shape === "arch" ? 0.92 : 0.78;
+    this.shadow.userData.w = this.shape === "pill" ? 0.88 : this.shape === "triangle" || this.shape === "arch" ? 0.92 : 0.82;
   }
 
   setMood(mood) {
@@ -346,7 +611,7 @@ export class Bot {
     const sx = 1 + q * 0.62 + breathe * 0.009;
     this.pivot.scale.set(sx, sy, sx);
     this.pivot.position.y = this.y + this.lift * 0.035 * this.outline.height;
-    this.pivot.rotation.set(-this.gaze.y * 0.2, this.gaze.x * 0.3, this.lean - this.gaze.x * 0.03);
+    this.pivot.rotation.set(-this.gaze.y * 0.24, this.gaze.x * 0.35, this.lean - this.gaze.x * 0.03);
 
     // Colour eases when the hue changes.
     this.material.color.lerp(this.tint, ease(10, dt));
@@ -354,13 +619,13 @@ export class Bot {
     // The shadow thins as the bot leaves the floor.
     const h = clamp(this.y / 1.6, 0, 1);
     const w = this.shadow.userData.w * (1 - h * 0.35) * sx;
-    this.shadow.scale.set(w, w * 0.8, 1);
+    const shadowRatio = clamp((2 * this.outline.depth) / this.outline.width, 0.72, 1);
+    this.shadow.scale.set(w, w * shadowRatio, 1);
     this.shadow.material.opacity = 0.2 * (1 - h * 0.75);
 
-    // Face: slides with the gaze, so depth reads by parallax.
-    const [fx, fy] = this.outline.face;
-    this.face.position.x = fx + this.gaze.x * 3 * U + scan;
-    this.face.position.y = fy + this.gaze.y * 2 * U;
+    // Face: slides along the curved 3D surface with the gaze.
+    const fx = this.outline.face[0] + this.gaze.x * 3 * U + scan;
+    const fy = this.outline.face[1] + this.gaze.y * 2 * U;
 
     // Blink.
     if (!still && mood !== "sleepy") {
@@ -371,12 +636,13 @@ export class Bot {
       }
     }
     this.blink = Math.max(0, this.blink - dt);
-    this.lids.scale.y += ((this.blink > 0 ? 0.1 : 1) - this.lids.scale.y) * ease(60, dt);
+    this.lidsY += ((this.blink > 0 ? 0.1 : 1) - this.lidsY) * ease(60, dt);
 
-    // Eyes take the mood's shape.
+    // Eyes take the mood's shape and wrap flush onto the body surface.
     const happy = mood === "done";
     this.happy += ((happy ? 1 : 0) - this.happy) * ease(16, dt);
     const s = this.outline.eyeScale;
+    const gap = 12 * s * U;
     const k = ease(still ? 1000 : 15, dt);
     [-1, 1].forEach((side, i) => {
       const to = pose(mood, side);
@@ -388,15 +654,25 @@ export class Bot {
       e.rot += (to.rot - e.rot) * k;
       const open = this.open[i], shut = this.shut[i];
       const wide = 1 + this.hover * 0.1;
-      open.position.set(open.userData.x + (e.tx + this.gaze.x * 2.4) * U, -(e.ty - this.gaze.y * 1.6) * U, 0);
-      open.rotation.z = -e.rot * DEG;
-      open.scale.set(e.sx * s * wide, e.sy * s * wide * (1 - this.happy), 1);
       open.visible = this.happy < 0.96;
       shut.visible = this.happy > 0.5;
+      if (open.visible) {
+        projectEye(
+          open, this.openTpl, this.outline, fx, fy,
+          side * gap + (e.tx + this.gaze.x * 2.4) * U,
+          -(e.ty - this.gaze.y * 1.6) * U,
+          e.sx * s * wide, e.sy * s * wide * (1 - this.happy), -e.rot * DEG, this.lidsY,
+        );
+      }
+      if (shut.visible) {
+        projectEye(shut, this.shutTpl, this.outline, fx, fy, side * gap, 0, s, s, 0, this.lidsY);
+      }
     });
   }
 
   dispose() {
+    for (const m of this.open) m.geometry.dispose();
+    for (const m of this.shut) m.geometry.dispose();
     this.material.dispose();
     this.shadow.material.dispose();
   }
@@ -415,12 +691,12 @@ class Stage {
     this.renderer.setClearColor(0x000000, 0);
     this.scene = new Scene();
     this.camera = new PerspectiveCamera(13, 1, 0.1, 200);
-    this.scene.add(new HemisphereLight(0xffffff, 0xcfc8bd, 2.35));
-    const key = new DirectionalLight(0xffffff, 1.55);
-    key.position.set(-2.5, 6, 5);
+    this.scene.add(new HemisphereLight(0xffffff, 0xb8b0a8, 1.85));
+    const key = new DirectionalLight(0xffffff, 1.85);
+    key.position.set(-2.8, 5.5, 5.2);
     this.scene.add(key);
-    const rim = new DirectionalLight(0xffffff, 0.5);
-    rim.position.set(4, 2, -3);
+    const rim = new DirectionalLight(0xffffff, 1.15);
+    rim.position.set(4.2, 2.8, -3.5);
     this.scene.add(rim);
 
     this.pointer = { x: 0, y: 0, at: -1e9, inside: false };

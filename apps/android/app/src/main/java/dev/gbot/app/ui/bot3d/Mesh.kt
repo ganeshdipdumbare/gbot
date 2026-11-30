@@ -5,19 +5,31 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 // The bots' geometry, ported line for line from the web rig in
-// packages/characters/src/gl.ts: each flat outline inflated into a soft,
-// bevelled token, the same pill eyes and the same closed smile.
+// packages/characters/src/gl.ts: full-depth sculpted 3D bodies with
+// surface-projected curved eyes.
 
-internal const val U = 0.01f       // one unit of the 100-box, in world units
-internal const val HALF = 0.19f    // half a body's thickness
-internal const val BEVEL = 0.1f    // how round its edge is
+internal const val U = 0.01f         // one unit of the 100-box, in world units
+internal const val EYE_LIFT = 0.0045f
+private const val GAMMA_R = 0.88
+private const val GAMMA_Z = 0.92
+private const val SQ_P = 3.4
+private const val SQ_C = 0.37
+private const val PILL_HALF_L = 0.20
+private const val PILL_R = 0.28
+private const val CIRCLE_R = 0.41
+private const val RADII_BINS = 256
 private const val TAU = PI * 2
+
+private fun spow(v: Double, e: Double): Double = if (v < 0.0) -Math.pow(-v, e) else Math.pow(v, e)
 
 private typealias Pt = DoubleArray
 
@@ -120,15 +132,49 @@ private fun dedupe(pts: List<Pt>): MutableList<Pt> {
     return out
 }
 
+private fun shapeDepth(shape: String): Float = when (shape) {
+    "circle" -> CIRCLE_R.toFloat()
+    "pill" -> PILL_R.toFloat()
+    "square" -> SQ_C.toFloat()
+    "hexagon", "arch" -> 0.36f
+    else -> 0.34f
+}
+
+private fun buildRadii(xs: FloatArray, ys: FloatArray, cx: Float, cy: Float): FloatArray {
+    val radii = FloatArray(RADII_BINS)
+    val n = xs.size
+    for (k in 0 until RADII_BINS) {
+        val a = -PI + k * TAU / RADII_BINS
+        val dx = cos(a); val dy = sin(a)
+        var best = Double.POSITIVE_INFINITY
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            val px = xs[i] - cx.toDouble(); val py = ys[i] - cy.toDouble()
+            val ex = xs[j] - xs[i].toDouble(); val ey = ys[j] - ys[i].toDouble()
+            val denom = dx * ey - dy * ex
+            if (abs(denom) < 1e-9) continue
+            val t = (px * ey - py * ex) / denom
+            val u = (px * dy - py * dx) / denom
+            if (t > 0 && u >= -1e-5 && u <= 1 + 1e-5 && t < best) best = t
+        }
+        radii[k] = if (best.isFinite()) best.toFloat() else 0.35f
+    }
+    return radii
+}
+
 /** A body outline standing upright: y up, feet on the floor, centred on x. */
 internal class Outline(
+    val shape: String,
     val xs: FloatArray, val ys: FloatArray,
     val height: Float, val width: Float,
+    val cx: Float, val cy: Float, val depth: Float,
     val faceX: Float, val faceY: Float, val eyeScale: Float,
+    val radii: FloatArray?,
 )
 
 internal fun outline(shape: String): Outline {
-    val b = raw[shape] ?: raw.getValue("circle")
+    val key = if (shape in raw) shape else "circle"
+    val b = raw.getValue(key)
     val pts = dedupe(b.pts)
     val floor = pts.maxOf { it[1] }
     val flat = pts.map { p((it[0] - 50) * U, (floor - it[1]) * U) }.toMutableList()
@@ -140,11 +186,80 @@ internal fun outline(shape: String): Outline {
     if (area < 0) flat.reverse()
     var height = 0.0; var width = 0.0
     for (q in flat) { height = max(height, q[1]); width = max(width, abs(q[0])) }
+    val xs = FloatArray(flat.size) { flat[it][0].toFloat() }
+    val ys = FloatArray(flat.size) { flat[it][1].toFloat() }
+    val cx = 0f
+    val cy = when (key) {
+        "circle" -> CIRCLE_R.toFloat()
+        "pill" -> PILL_R.toFloat()
+        "square" -> 0.4f
+        "triangle" -> 0.28f
+        "cloud" -> ((floor - 51) * U).toFloat()
+        else -> (height * 0.5).toFloat()
+    }
+    val analytic = key == "circle" || key == "pill" || key == "square"
     return Outline(
-        FloatArray(flat.size) { flat[it][0].toFloat() }, FloatArray(flat.size) { flat[it][1].toFloat() },
+        key, xs, ys,
         height.toFloat(), (width * 2).toFloat(),
+        cx, cy, shapeDepth(key),
         ((b.face[0] - 50) * U).toFloat(), ((floor - b.face[1]) * U).toFloat(), b.eyeScale,
+        if (analytic) null else buildRadii(xs, ys, cx, cy),
     )
+}
+
+private fun rayRadius(radii: FloatArray, dx: Double, dy: Double): Double {
+    val a = atan2(dy, dx)
+    var f = ((a + PI) / TAU) * RADII_BINS % RADII_BINS
+    if (f < 0) f += RADII_BINS
+    val i0 = floor(f).toInt() % RADII_BINS
+    val i1 = (i0 + 1) % RADII_BINS
+    val t = f - floor(f)
+    return radii[i0] + (radii[i1] - radii[i0]) * t
+}
+
+internal fun surfaceZ(o: Outline, x: Double, y: Double): Double {
+    val dy = y - o.cy
+    return when (o.shape) {
+        "circle" -> sqrt(max(0.0, CIRCLE_R * CIRCLE_R - x * x - dy * dy))
+        "pill" -> {
+            val dx = max(0.0, abs(x) - PILL_HALF_L)
+            sqrt(max(0.0, PILL_R * PILL_R - dx * dx - dy * dy))
+        }
+        "square" -> {
+            val u = (abs(x) / 0.4).pow(SQ_P) + (abs(dy) / 0.4).pow(SQ_P)
+            SQ_C * max(0.0, 1.0 - u).pow(1.0 / SQ_P)
+        }
+        else -> {
+            val dx = x - o.cx
+            val r = hypot(dx, dy)
+            if (r < 1e-6) o.depth.toDouble()
+            else {
+                val rr = rayRadius(o.radii!!, dx, dy)
+                val rho = min(0.995, r / rr)
+                val cosPhi = rho.pow(1.0 / GAMMA_R)
+                val sinPhi = sqrt(max(0.0, 1.0 - cosPhi * cosPhi))
+                o.depth * sinPhi.pow(GAMMA_Z)
+            }
+        }
+    }
+}
+
+internal fun surfacePoint(o: Outline, x: Double, y: Double, out: FloatArray, off: Int) {
+    val z = surfaceZ(o, x, y)
+    val eps = 0.005
+    val dzdx = (surfaceZ(o, x + eps, y) - surfaceZ(o, x - eps, y)) / (2 * eps)
+    val dzdy = (surfaceZ(o, x, y + eps) - surfaceZ(o, x, y - eps)) / (2 * eps)
+    var nx = -dzdx; var ny = -dzdy; var nz = 1.0
+    val l = sqrt(nx * nx + ny * ny + nz * nz).takeIf { it > 0 } ?: 1.0
+    nx /= l; ny /= l; nz /= l
+    out[off] = (x + nx * EYE_LIFT).toFloat()
+    out[off + 1] = (y + ny * EYE_LIFT).toFloat()
+    out[off + 2] = (z + nz * EYE_LIFT).toFloat()
+}
+
+private fun vertexShade(y: Float, height: Float): Float {
+    val t = (y / height).coerceIn(0f, 1f)
+    return 0.86f + 0.14f * t * (2f - t)
 }
 
 /** Interleaved position(3) normal(3) shade(1), plus triangle indices. */
@@ -152,129 +267,179 @@ internal class MeshData(val verts: FloatArray, val index: ShortArray)
 
 internal const val STRIDE = 7
 
-/** A flat-faced token with a fully rounded rim, as the web's pillow(). */
-internal fun pillow(o: Outline): MeshData {
-    val n = o.xs.size; val steps = 7
-    val dir = Array(n) { i ->
-        val ax = o.xs[(i - 1 + n) % n]; val ay = o.ys[(i - 1 + n) % n]
-        val cx = o.xs[(i + 1) % n]; val cy = o.ys[(i + 1) % n]
-        var e1x = o.xs[i] - ax; var e1y = o.ys[i] - ay; var e2x = cx - o.xs[i]; var e2y = cy - o.ys[i]
-        val l1 = hypot(e1x, e1y).takeIf { it != 0f } ?: 1f; val l2 = hypot(e2x, e2y).takeIf { it != 0f } ?: 1f
-        e1x /= l1; e1y /= l1; e2x /= l2; e2y /= l2
-        var mx = e1y + e2y; var my = -e1x - e2x
-        val lm = hypot(mx, my).takeIf { it != 0f } ?: 1f
-        mx /= lm; my /= lm
-        val k = 1f / max(0.72f, mx * e1y + my * -e1x)
-        floatArrayOf(mx, my, k)
+private fun buildSphere(o: Outline): MeshData {
+    val segs = 48; val rings = 28
+    val v = FloatArray((rings + 1) * segs * STRIDE)
+    for (j in 0..rings) {
+        val phi = (PI / 2) * (1 - 2.0 * j / rings)
+        val cp = cos(phi); val sp = sin(phi)
+        for (i in 0 until segs) {
+            val th = i * TAU / segs
+            val nx = (cp * cos(th)).toFloat(); val ny = (cp * sin(th)).toFloat(); val nz = sp.toFloat()
+            val off = (j * segs + i) * STRIDE
+            v[off] = CIRCLE_R.toFloat() * nx
+            v[off + 1] = o.cy + CIRCLE_R.toFloat() * ny
+            v[off + 2] = CIRCLE_R.toFloat() * nz
+            v[off + 3] = nx; v[off + 4] = ny; v[off + 5] = nz
+            v[off + 6] = vertexShade(v[off + 1], o.height)
+        }
     }
+    val idx = ArrayList<Int>(rings * segs * 6)
+    for (j in 0 until rings) for (i in 0 until segs) {
+        val a = j * segs + i; val b = j * segs + (i + 1) % segs
+        val c = (j + 1) * segs + i; val d = (j + 1) * segs + (i + 1) % segs
+        idx += listOf(a, c, d, a, d, b)
+    }
+    return MeshData(v, ShortArray(idx.size) { idx[it].toShort() })
+}
 
-    val profile = ArrayList<FloatArray>()
-    for (j in 0..steps) {
-        val a = (PI / 2 * (1 - j.toDouble() / steps))
-        profile += floatArrayOf((BEVEL * (cos(a) - 1)).toFloat(), (HALF - BEVEL + BEVEL * sin(a)).toFloat(), cos(a).toFloat(), sin(a).toFloat())
+private fun buildCapsule(o: Outline): MeshData {
+    val capSteps = 12; val cylSteps = 8; val radial = 40
+    val profile = ArrayList<DoubleArray>()
+    for (s in 0..capSteps) {
+        val a = PI - (PI / 2) * s / capSteps
+        profile += doubleArrayOf(-PILL_HALF_L + PILL_R * cos(a), PILL_R * sin(a), cos(a), sin(a))
     }
-    for (j in 0..steps) {
-        val a = (-PI / 2 * (j.toDouble() / steps))
-        profile += floatArrayOf((BEVEL * (cos(a) - 1)).toFloat(), (-(HALF - BEVEL) + BEVEL * sin(a)).toFloat(), cos(a).toFloat(), sin(a).toFloat())
+    for (s in 1 until cylSteps) {
+        val x = -PILL_HALF_L + 2 * PILL_HALF_L * s / cylSteps
+        profile += doubleArrayOf(x, PILL_R, 0.0, 1.0)
     }
-
+    for (s in 0..capSteps) {
+        val a = (PI / 2) * (1.0 - s.toDouble() / capSteps)
+        profile += doubleArrayOf(PILL_HALF_L + PILL_R * cos(a), PILL_R * sin(a), cos(a), sin(a))
+    }
     val rings = profile.size
-    val v = FloatArray(rings * n * STRIDE)
+    val v = FloatArray(rings * radial * STRIDE)
     for (j in 0 until rings) {
-        val (r, z, nr, nz) = profile[j].let { listOf(it[0], it[1], it[2], it[3]) }
+        val pr = profile[j]
+        val x = pr[0].toFloat(); val r = pr[1]; val nx = pr[2].toFloat(); val nr = pr[3]
+        for (i in 0 until radial) {
+            val th = i * TAU / radial
+            val ct = cos(th); val st = sin(th)
+            val off = (j * radial + i) * STRIDE
+            v[off] = x
+            v[off + 1] = o.cy + (r * ct).toFloat()
+            v[off + 2] = (r * st).toFloat()
+            v[off + 3] = nx
+            v[off + 4] = (nr * ct).toFloat()
+            v[off + 5] = (nr * st).toFloat()
+            v[off + 6] = vertexShade(v[off + 1], o.height)
+        }
+    }
+    val idx = ArrayList<Int>((rings - 1) * radial * 6)
+    for (j in 0 until rings - 1) for (i in 0 until radial) {
+        val a = j * radial + i; val b = j * radial + (i + 1) % radial
+        val c = (j + 1) * radial + i; val d = (j + 1) * radial + (i + 1) % radial
+        idx += listOf(a, b, d, a, d, c)
+    }
+    return MeshData(v, ShortArray(idx.size) { idx[it].toShort() })
+}
+
+private fun buildSuperellipsoid(o: Outline): MeshData {
+    val segs = 56; val rings = 28
+    val e = 2.0 / SQ_P
+    val a = 0.4; val b = 0.4; val c = SQ_C
+    val v = FloatArray((rings + 1) * segs * STRIDE)
+    for (j in 0..rings) {
+        val phi = (PI / 2) * (1 - 2.0 * j / rings)
+        val cp = cos(phi); val sp = sin(phi)
+        val cpe = spow(cp, e); val spe = spow(sp, e)
+        val cpn = spow(cp, 2 - e); val spn = spow(sp, 2 - e)
+        for (i in 0 until segs) {
+            val th = i * TAU / segs
+            val ct = cos(th); val st = sin(th)
+            val off = (j * segs + i) * STRIDE
+            v[off] = (a * cpe * spow(ct, e)).toFloat()
+            v[off + 1] = o.cy + (b * cpe * spow(st, e)).toFloat()
+            v[off + 2] = (c * spe).toFloat()
+            if (j == 0) { v[off + 3] = 0f; v[off + 4] = 0f; v[off + 5] = 1f }
+            else if (j == rings) { v[off + 3] = 0f; v[off + 4] = 0f; v[off + 5] = -1f }
+            else {
+                val nx = cpn * spow(ct, 2 - e) / a
+                val ny = cpn * spow(st, 2 - e) / b
+                val nz = spn / c
+                val l = sqrt(nx * nx + ny * ny + nz * nz).takeIf { it > 0 } ?: 1.0
+                v[off + 3] = (nx / l).toFloat(); v[off + 4] = (ny / l).toFloat(); v[off + 5] = (nz / l).toFloat()
+            }
+            v[off + 6] = vertexShade(v[off + 1], o.height)
+        }
+    }
+    val idx = ArrayList<Int>(rings * segs * 6)
+    for (j in 0 until rings) for (i in 0 until segs) {
+        val p0 = j * segs + i; val p1 = j * segs + (i + 1) % segs
+        val p2 = (j + 1) * segs + i; val p3 = (j + 1) * segs + (i + 1) % segs
+        idx += listOf(p0, p2, p3, p0, p3, p1)
+    }
+    return MeshData(v, ShortArray(idx.size) { idx[it].toShort() })
+}
+
+private fun buildDome(o: Outline): MeshData {
+    val n = o.xs.size; val rings = 24
+    val count = (rings + 1) * n
+    val v = FloatArray(count * STRIDE)
+    for (j in 0..rings) {
+        val phi = (PI / 2) * (1 - 2.0 * j / rings)
+        val s = max(0.0, cos(phi)).pow(GAMMA_R).toFloat()
+        val sp = sin(phi)
+        val z = (o.depth * if (sp < 0) -(-sp).pow(GAMMA_Z) else sp.pow(GAMMA_Z)).toFloat()
         for (i in 0 until n) {
             val off = (j * n + i) * STRIDE
-            val (mx, my, k) = dir[i].let { Triple(it[0], it[1], it[2]) }
-            v[off] = o.xs[i] + mx * k * r
-            v[off + 1] = o.ys[i] + my * k * r
+            v[off] = o.cx + (o.xs[i] - o.cx) * s
+            v[off + 1] = o.cy + (o.ys[i] - o.cy) * s
             v[off + 2] = z
-            v[off + 3] = mx * nr
-            v[off + 4] = my * nr
-            v[off + 5] = nz
-            // Light from above, easing into shade below, as on the flat rig.
-            val t = (v[off + 1] / o.height).coerceIn(0f, 1f)
-            v[off + 6] = 0.8f + 0.2f * t * (2 - t)
+            v[off + 6] = vertexShade(v[off + 1], o.height)
         }
     }
-
-    val index = ArrayList<Int>()
-    for (j in 0 until rings - 1) for (i in 0 until n) {
-        val a = j * n + i; val b = j * n + (i + 1) % n; val c = (j + 1) * n + i; val d = (j + 1) * n + (i + 1) % n
-        index += listOf(a, c, d, a, d, b)
+    val idx = ArrayList<Int>(rings * n * 6)
+    for (j in 0 until rings) for (i in 0 until n) {
+        val a = j * n + i; val b = j * n + (i + 1) % n
+        val c = (j + 1) * n + i; val d = (j + 1) * n + (i + 1) % n
+        idx += listOf(a, c, d, a, d, b)
     }
-    val fx = FloatArray(n) { v[it * STRIDE] }; val fy = FloatArray(n) { v[it * STRIDE + 1] }
-    val back = (rings - 1) * n
-    for (tri in triangulate(fx, fy)) {
-        val (a, b, c) = tri
-        val ccw = (fx[b] - fx[a]) * (fy[c] - fy[a]) - (fy[b] - fy[a]) * (fx[c] - fx[a]) > 0
-        val (pp, q, r) = if (ccw) Triple(a, b, c) else Triple(a, c, b)
-        index += listOf(pp, q, r, back + pp, back + r, back + q)
+    for (t in 0 until idx.size step 3) {
+        val ia = idx[t] * STRIDE; val ib = idx[t + 1] * STRIDE; val ic = idx[t + 2] * STRIDE
+        val abx = v[ib] - v[ia]; val aby = v[ib + 1] - v[ia + 1]; val abz = v[ib + 2] - v[ia + 2]
+        val acx = v[ic] - v[ia]; val acy = v[ic + 1] - v[ia + 1]; val acz = v[ic + 2] - v[ia + 2]
+        val nx = aby * acz - abz * acy
+        val ny = abz * acx - abx * acz
+        val nz = abx * acy - aby * acx
+        v[ia + 3] += nx; v[ia + 4] += ny; v[ia + 5] += nz
+        v[ib + 3] += nx; v[ib + 4] += ny; v[ib + 5] += nz
+        v[ic + 3] += nx; v[ic + 4] += ny; v[ic + 5] += nz
     }
-    return MeshData(v, ShortArray(index.size) { index[it].toShort() })
+    for (i in 0 until count) {
+        val off = i * STRIDE
+        if (i < n) { v[off + 3] = 0f; v[off + 4] = 0f; v[off + 5] = 1f }
+        else if (i >= rings * n) { v[off + 3] = 0f; v[off + 4] = 0f; v[off + 5] = -1f }
+        else {
+            val nx = v[off + 3]; val ny = v[off + 4]; val nz = v[off + 5]
+            val l = sqrt(nx * nx + ny * ny + nz * nz).takeIf { it > 0f } ?: 1f
+            v[off + 3] = nx / l; v[off + 4] = ny / l; v[off + 5] = nz / l
+        }
+    }
+    return MeshData(v, ShortArray(idx.size) { idx[it].toShort() })
 }
 
-/** Ear clipping for one simple polygon; returns triangles of vertex indices. */
-internal fun triangulate(xs: FloatArray, ys: FloatArray): List<IntArray> {
-    val n = xs.size
-    var area = 0f
-    for (i in 0 until n) { val j = (i + 1) % n; area += xs[i] * ys[j] - xs[j] * ys[i] }
-    val ring = (0 until n).toMutableList()
-    if (area < 0) ring.reverse()
-    val out = ArrayList<IntArray>()
-    fun cross(a: Int, b: Int, c: Int) = (xs[b] - xs[a]) * (ys[c] - ys[a]) - (ys[b] - ys[a]) * (xs[c] - xs[a])
-    fun inside(pi: Int, a: Int, b: Int, c: Int): Boolean =
-        cross(a, b, pi) >= 0 && cross(b, c, pi) >= 0 && cross(c, a, pi) >= 0
-    var guard = 0
-    while (ring.size > 3 && guard++ < n * n) {
-        var clipped = false
-        for (k in ring.indices) {
-            val a = ring[(k - 1 + ring.size) % ring.size]; val b = ring[k]; val c = ring[(k + 1) % ring.size]
-            val cr = cross(a, b, c)
-            if (cr <= 1e-9f) continue
-            var ear = true
-            for (q in ring) {
-                if (q == a || q == b || q == c) continue
-                if (inside(q, a, b, c)) { ear = false; break }
-            }
-            if (!ear) continue
-            out += intArrayOf(a, b, c)
-            ring.removeAt(k)
-            clipped = true
-            break
-        }
-        if (!clipped) {
-            // Only collinear runs are left: drop the flattest vertex.
-            val k = ring.indices.minBy { abs(cross(ring[(it - 1 + ring.size) % ring.size], ring[it], ring[(it + 1) % ring.size])) }
-            ring.removeAt(k)
-        }
-    }
-    if (ring.size == 3) out += intArrayOf(ring[0], ring[1], ring[2])
-    return out
+/** Full-depth sculpted 3D body, matching packages/characters/src/gl.ts. */
+internal fun sculpt(o: Outline): MeshData = when (o.shape) {
+    "circle" -> buildSphere(o)
+    "pill" -> buildCapsule(o)
+    "square" -> buildSuperellipsoid(o)
+    else -> buildDome(o)
 }
 
-/** A flat 2D mesh in the face plane: xy pairs, triangles. */
+/** A flat 2D template mesh in the face plane: xy pairs, triangles. */
 internal class Flat(val xy: FloatArray, val index: ShortArray)
 
-private fun fan(xs: List<Float>, ys: List<Float>): Flat {
-    // Centre first, then the rim; convex shapes only.
-    val n = xs.size
-    val xy = FloatArray((n + 1) * 2)
-    xy[0] = xs.average().toFloat(); xy[1] = ys.average().toFloat()
-    for (i in 0 until n) { xy[2 + i * 2] = xs[i]; xy[3 + i * 2] = ys[i] }
-    val idx = ShortArray(n * 3)
-    for (i in 0 until n) { idx[i * 3] = 0; idx[i * 3 + 1] = (1 + i).toShort(); idx[i * 3 + 2] = (1 + (i + 1) % n).toShort() }
-    return Flat(xy, idx)
-}
-
-/** The open eye: a rounded rect, as the web's eyeGeometry (10 curve segments). */
+/** The open eye: a subdivided rounded rect so curved triangles hug the body smoothly. */
 internal fun eyeGeometry(style: String): Flat {
     val (ew, eh) = eyeSizes[style] ?: eyeSizes.getValue("dot")
     val w = ew * U; val h = eh * U
     val r = min(w, h) / 2; val x = w / 2; val y = h / 2
     val xs = ArrayList<Float>(); val ys = ArrayList<Float>()
     fun corner(cx: Float, cy: Float, from: Double) {
-        for (s in 0..10) {
-            val a = from + (PI / 2) * s / 10
+        for (s in 0..8) {
+            val a = from + (PI / 2) * s / 8
             xs += cx + r * cos(a).toFloat(); ys += cy + r * sin(a).toFloat()
         }
     }
@@ -282,7 +447,40 @@ internal fun eyeGeometry(style: String): Flat {
     corner(x - r, y - r, 0.0)
     corner(-x + r, y - r, PI / 2)
     corner(-x + r, -y + r, PI)
-    return fan(xs, ys)
+    val n = xs.size
+    val xy = FloatArray((1 + 2 * n) * 2)
+    for (i in 0 until n) {
+        val mid = (1 + i) * 2; val out = (1 + n + i) * 2
+        xy[mid] = xs[i] * 0.55f; xy[mid + 1] = ys[i] * 0.55f
+        xy[out] = xs[i]; xy[out + 1] = ys[i]
+    }
+    val idx = ArrayList<Short>(n * 9)
+    for (i in 0 until n) {
+        val next = (i + 1) % n
+        val m0 = (1 + i).toShort(); val m1 = (1 + next).toShort()
+        val o0 = (1 + n + i).toShort(); val o1 = (1 + n + next).toShort()
+        idx += listOf(0.toShort(), m0, m1, m0, o0, o1, m0, o1, m1)
+    }
+    return Flat(xy, idx.toShortArray())
+}
+
+/** Project a 2D eye template onto the curved 3D body surface in pivot-local space. */
+internal fun projectEye(
+    tpl: Flat, o: Outline,
+    fx: Float, fy: Float, ex: Float, ey: Float,
+    sx: Float, sy: Float, rot: Float, lidsY: Float,
+): FloatArray {
+    val count = tpl.xy.size / 2
+    val out = FloatArray(count * 3)
+    val cr = cos(rot.toDouble()); val sr = sin(rot.toDouble())
+    for (i in 0 until count) {
+        val ux = tpl.xy[i * 2] * sx.toDouble()
+        val uy = tpl.xy[i * 2 + 1] * sy.toDouble()
+        val rx = ux * cr - uy * sr
+        val ry = ux * sr + uy * cr
+        surfacePoint(o, fx + ex + rx, fy + (ey + ry) * lidsY, out, i * 3)
+    }
+    return out
 }
 
 private const val SMILE_R = 7.4f * U
