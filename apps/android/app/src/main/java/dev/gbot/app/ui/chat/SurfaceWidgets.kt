@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -43,6 +45,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,107 +60,81 @@ import dev.gbot.app.ui.expandArcs
 import dev.gbot.app.ui.pressable
 
 /*
- * Generic A2UI visual primitives and basic-catalog extensions (Card tone,
- * Icon, Badge, Stat, Progress, Chart, Tabs). Composing these lets the bot
- * render rich, native widget UIs for any domain (weather, flights, stocks,
- * parcels, schedules, comparisons) without hardcoding domain-specific cards.
+ * Generic A2UI primitives crafted in gbot's own design language (site/styles.css):
+ * crisp elevated --card (#fff / #222) with hairline border and whisper shadow,
+ * uppercase monospace kickers & labels, tight-tracked tabular figures,
+ * monochrome-first icons in soft squircles, status-dot pills, and one solid
+ * ink pill (--emphasis) for active controls.
  */
 
 internal data class ToneColors(
+    val dot: Color,
     val fg: Color,
     val soft: Color,
-    val border: Color,
-    val gradTop: Color,
-    val gradBottom: Color,
+)
+
+internal fun cardBg(g: G): Color = if (g.dark) Color(0xFF222222) else Color.White
+
+private val MonoKicker = TextStyle(
+    fontFamily = FontFamily.Monospace,
+    fontSize = 10.5.sp,
+    lineHeight = 14.sp,
+    fontWeight = FontWeight.SemiBold,
+    letterSpacing = 0.6.sp,
 )
 
 internal fun toneOf(g: G, tone: String?): ToneColors = when (tone?.lowercase()?.trim()) {
-    "accent" -> {
-        val fg = g.accent
-        ToneColors(
-            fg = fg,
-            soft = fg.copy(alpha = if (g.dark) 0.18f else 0.10f),
-            border = fg.copy(alpha = if (g.dark) 0.30f else 0.20f),
-            gradTop = fg.copy(alpha = if (g.dark) 0.22f else 0.11f),
-            gradBottom = fg.copy(alpha = if (g.dark) 0.08f else 0.03f),
-        )
-    }
-    "warm" -> {
-        val fg = if (g.dark) Color(0xFFFBBF24) else Color(0xFFD97706)
-        val end = if (g.dark) Color(0xFFFB923C) else Color(0xFFEA580C)
-        ToneColors(
-            fg = fg,
-            soft = fg.copy(alpha = if (g.dark) 0.18f else 0.12f),
-            border = fg.copy(alpha = if (g.dark) 0.30f else 0.22f),
-            gradTop = fg.copy(alpha = if (g.dark) 0.22f else 0.14f),
-            gradBottom = end.copy(alpha = if (g.dark) 0.08f else 0.04f),
-        )
-    }
-    "cool" -> {
-        val fg = if (g.dark) Color(0xFF38BDF8) else Color(0xFF0284C7)
-        val end = if (g.dark) Color(0xFF818CF8) else Color(0xFF4F46E5)
-        ToneColors(
-            fg = fg,
-            soft = fg.copy(alpha = if (g.dark) 0.18f else 0.11f),
-            border = fg.copy(alpha = if (g.dark) 0.30f else 0.20f),
-            gradTop = fg.copy(alpha = if (g.dark) 0.22f else 0.13f),
-            gradBottom = end.copy(alpha = if (g.dark) 0.10f else 0.05f),
-        )
-    }
-    "good" -> {
-        val fg = g.success
-        ToneColors(
-            fg = fg,
-            soft = fg.copy(alpha = if (g.dark) 0.18f else 0.11f),
-            border = fg.copy(alpha = if (g.dark) 0.30f else 0.20f),
-            gradTop = fg.copy(alpha = if (g.dark) 0.20f else 0.11f),
-            gradBottom = fg.copy(alpha = if (g.dark) 0.06f else 0.03f),
-        )
-    }
-    "warn" -> {
-        val fg = g.warning
-        ToneColors(
-            fg = fg,
-            soft = fg.copy(alpha = if (g.dark) 0.18f else 0.12f),
-            border = fg.copy(alpha = if (g.dark) 0.30f else 0.22f),
-            gradTop = fg.copy(alpha = if (g.dark) 0.20f else 0.12f),
-            gradBottom = fg.copy(alpha = if (g.dark) 0.06f else 0.03f),
-        )
-    }
-    "bad" -> {
-        val fg = g.danger
-        ToneColors(
-            fg = fg,
-            soft = fg.copy(alpha = if (g.dark) 0.18f else 0.11f),
-            border = fg.copy(alpha = if (g.dark) 0.30f else 0.20f),
-            gradTop = fg.copy(alpha = if (g.dark) 0.20f else 0.11f),
-            gradBottom = fg.copy(alpha = if (g.dark) 0.06f else 0.03f),
-        )
-    }
-    "muted" -> ToneColors(
-        fg = g.ink2,
-        soft = g.surface2,
-        border = g.line,
-        gradTop = g.surface,
-        gradBottom = g.surface,
+    "accent" -> ToneColors(
+        dot = g.live,
+        fg = g.live,
+        soft = g.liveSoft,
+    )
+    "warm" -> ToneColors(
+        dot = g.warning,
+        fg = g.warning,
+        soft = g.warning.copy(alpha = if (g.dark) 0.16f else 0.10f),
+    )
+    "cool" -> ToneColors(
+        dot = g.accent,
+        fg = g.accent,
+        soft = g.accent.copy(alpha = if (g.dark) 0.16f else 0.09f),
+    )
+    "good" -> ToneColors(
+        dot = g.success,
+        fg = g.success,
+        soft = g.success.copy(alpha = if (g.dark) 0.16f else 0.10f),
+    )
+    "warn" -> ToneColors(
+        dot = g.warning,
+        fg = g.warning,
+        soft = g.warning.copy(alpha = if (g.dark) 0.16f else 0.10f),
+    )
+    "bad" -> ToneColors(
+        dot = g.danger,
+        fg = g.danger,
+        soft = g.danger.copy(alpha = if (g.dark) 0.16f else 0.10f),
     )
     else -> ToneColors(
-        fg = g.ink,
-        soft = g.surface2,
-        border = g.line,
-        gradTop = g.surface,
-        gradBottom = g.surface,
+        dot = g.ink3,
+        fg = g.ink2,
+        soft = g.surface,
     )
 }
+
+private fun isSemanticTone(tone: String?): Boolean =
+    !tone.isNullOrBlank() &&
+        !tone.equals("default", ignoreCase = true) &&
+        !tone.equals("neutral", ignoreCase = true) &&
+        !tone.equals("muted", ignoreCase = true)
 
 private fun Modifier.describedOpt(a: AccessibilityAttributes?): Modifier =
     a?.label?.let { l -> semantics { contentDescription = l } } ?: this
 
-/** Card with optional semantic tone gradient (default, accent, warm, cool, good, warn, bad). */
+/** Elevated --card container matching gbot.site (--r-card, hairline border, whisper shadow). */
 internal object PTonedCard : A2uiComponent {
     private val ToneProp = A2uiProperty.string("tone", required = false)
     override val name = "Card"
-    override val description = "A styled container card with optional tone."
+    override val description = "A crisp elevated card container."
     override val properties: List<A2uiProperty<*>> = listOf(
         A2uiBasicCatalogV1.Card.ChildProperty,
         ToneProp,
@@ -167,22 +145,22 @@ internal object PTonedCard : A2uiComponent {
     override fun A2uiComponentScope.Content(properties: A2uiComponentProperties, modifier: Modifier) {
         val g = LocalG.current
         val childId = properties[A2uiBasicCatalogV1.Card.ChildProperty] ?: return
-        val tone = properties[ToneProp]
         val accessibility = properties.bind(A2uiBasicCatalogV1.Card.AccessibilityProperty)
-        val colors = toneOf(g, tone)
-        val shape = RoundedCornerShape(18.dp)
-        val bgMod = if (tone.isNullOrBlank() || tone.equals("default", ignoreCase = true) || tone.equals("neutral", ignoreCase = true)) {
-            Modifier.background(g.surface)
-        } else {
-            Modifier.background(Brush.verticalGradient(listOf(colors.gradTop, colors.gradBottom)))
-        }
+        val shape = RoundedCornerShape(22.dp)
+        val bg = cardBg(g)
         Box(
             modifier
                 .fillMaxWidth()
+                .shadow(
+                    elevation = if (g.dark) 0.dp else 2.dp,
+                    shape = shape,
+                    ambientColor = Color.Black.copy(alpha = 0.08f),
+                    spotColor = Color.Black.copy(alpha = 0.08f),
+                )
                 .clip(shape)
-                .then(bgMod)
-                .border(1.dp, colors.border, shape)
-                .padding(14.dp)
+                .background(bg)
+                .border(0.75.dp, g.line, shape)
+                .padding(18.dp)
                 .describedOpt(accessibility),
         ) {
             Child(A2uiComponentReference(childId))
@@ -190,7 +168,7 @@ internal object PTonedCard : A2uiComponent {
     }
 }
 
-/** Standard A2UI Tabs with a clean segmented pill header. */
+/** Standard A2UI Tabs using gbot.site's ink-pill active state (--emphasis / --on-emphasis). */
 internal object PTabs : A2uiBasicCatalogV1.Tabs {
     @Composable
     override fun A2uiComponentScope.TypedContent(
@@ -204,41 +182,36 @@ internal object PTabs : A2uiBasicCatalogV1.Tabs {
         val idx = selected.coerceIn(0, tabs.lastIndex)
         Column(modifier.fillMaxWidth().describedOpt(accessibility)) {
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(g.surface2)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 tabs.forEachIndexed { i, tab ->
                     val on = i == idx
                     Box(
                         Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(9.dp))
-                            .then(if (on) Modifier.background(g.bg).border(1.dp, g.line, RoundedCornerShape(9.dp)) else Modifier)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (on) g.emphasis else g.surface)
                             .pressable(true) { selected = i }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             tab.title,
-                            style = T.tiny.copy(fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium),
-                            color = if (on) g.ink else g.ink2,
+                            style = T.tiny.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
+                            color = if (on) g.onEmphasis else g.ink2,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             Child(A2uiComponentReference(tabs[idx].childId))
         }
     }
 }
 
-/** Semantic icon or custom 24x24 SVG path, with optional size (sm|md|lg|xl) and tone. */
+/** Monochrome-first icon; lg/xl sizes sit in gbot.site's .app-icon squircle tile. */
 internal object PIcon : A2uiComponent {
     private val NameProp = A2uiProperty.dynamicValue("name", required = true)
     private val SizeProp = A2uiProperty.string("size", required = false)
@@ -254,34 +227,50 @@ internal object PIcon : A2uiComponent {
     override fun A2uiComponentScope.Content(properties: A2uiComponentProperties, modifier: Modifier) {
         val g = LocalG.current
         val raw = properties.bind(NameProp) ?: return
-        val sizeName = properties[SizeProp]
+        val sizeName = properties[SizeProp]?.lowercase()?.trim()
         val tone = properties[ToneProp]
         val accessibility = properties.bind(A2uiBasicCatalogV1.Card.AccessibilityProperty)
-        val dp = when (sizeName?.lowercase()?.trim()) {
-            "sm" -> 16.dp
-            "lg" -> 32.dp
-            "xl" -> 44.dp
-            else -> 22.dp
-        }
-        val color = if (tone.isNullOrBlank()) g.ink else toneOf(g, tone).fg
-        when (raw) {
-            is String -> SurfaceGlyph(raw, modifier.describedOpt(accessibility), size = dp, color = color)
-            is Map<*, *> -> {
-                val svg = raw["path"] as? String ?: return
-                SurfaceSvgPath(svg, modifier.describedOpt(accessibility), size = dp, color = color)
+        val color = if (isSemanticTone(tone)) toneOf(g, tone).fg else g.ink
+
+        @Composable
+        fun DrawGlyph(dp: Dp, mod: Modifier) {
+            when (raw) {
+                is String -> SurfaceGlyph(raw, mod, size = dp, color = color)
+                is Map<*, *> -> {
+                    val svg = raw["path"] as? String ?: return
+                    SurfaceSvgPath(svg, mod, size = dp, color = color)
+                }
             }
+        }
+
+        if (sizeName == "lg" || sizeName == "xl") {
+            val boxDp = if (sizeName == "xl") 46.dp else 38.dp
+            val iconDp = if (sizeName == "xl") 24.dp else 20.dp
+            Box(
+                modifier
+                    .size(boxDp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(g.surface)
+                    .describedOpt(accessibility),
+                contentAlignment = Alignment.Center,
+            ) {
+                DrawGlyph(iconDp, Modifier)
+            }
+        } else {
+            val dp = if (sizeName == "sm") 15.dp else 19.dp
+            DrawGlyph(dp, modifier.describedOpt(accessibility))
         }
     }
 }
 
-/** Compact status, category, or delta pill. */
+/** Status-dot pill matching gbot.site's .live and .chip-dot indicators. */
 internal object PBadge : A2uiComponent {
     private val TextProp = A2uiProperty.dynamicString("text", required = true)
     private val ToneProp = A2uiProperty.string("tone", required = false)
     private val IconProp = A2uiProperty.string("icon", required = false)
 
     override val name = "Badge"
-    override val description = "A compact status or category pill."
+    override val description = "A compact status pill with a subtle indicator dot."
     override val properties: List<A2uiProperty<*>> = listOf(
         TextProp, ToneProp, IconProp, A2uiBasicCatalogV1.Card.AccessibilityProperty,
     )
@@ -291,27 +280,29 @@ internal object PBadge : A2uiComponent {
         val g = LocalG.current
         val text = properties.bind(TextProp)?.takeIf { it.isNotBlank() } ?: return
         val tone = properties[ToneProp]
-        val icon = properties[IconProp]
         val accessibility = properties.bind(A2uiBasicCatalogV1.Card.AccessibilityProperty)
+        val semantic = isSemanticTone(tone)
         val colors = toneOf(g, tone)
-        val shape = RoundedCornerShape(50)
         Row(
             modifier
-                .clip(shape)
-                .background(colors.soft)
-                .border(1.dp, colors.border, shape)
-                .padding(horizontal = 9.dp, vertical = 4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (semantic) colors.soft else g.surface)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
                 .describedOpt(accessibility),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (!icon.isNullOrBlank()) {
-                SurfaceGlyph(icon, size = 13.dp, color = colors.fg)
+            if (semantic) {
+                Box(Modifier.size(6.5.dp).clip(CircleShape).background(colors.dot))
             }
             Text(
                 text,
-                style = T.tiny.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.fg,
+                style = T.tiny.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = if (semantic) colors.fg else g.ink2,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -319,7 +310,7 @@ internal object PBadge : A2uiComponent {
     }
 }
 
-/** Structured metric tile (label, prominent value, optional detail & icon) for grids and strips. */
+/** Editorial metric block: uppercase monospace label (.apps dt) + crisp tabular value. */
 internal object PStat : A2uiComponent {
     private val LabelProp = A2uiProperty.dynamicString("label", required = true)
     private val ValueProp = A2uiProperty.dynamicString("value", required = true)
@@ -328,7 +319,7 @@ internal object PStat : A2uiComponent {
     private val IconProp = A2uiProperty.string("icon", required = false)
 
     override val name = "Stat"
-    override val description = "A compact metric tile with label, value, and optional detail or icon."
+    override val description = "A compact metric with monospace label, tabular value, and optional detail."
     override val properties: List<A2uiProperty<*>> = listOf(
         LabelProp, ValueProp, DetailProp, ToneProp, IconProp, A2uiBasicCatalogV1.Card.AccessibilityProperty,
     )
@@ -342,39 +333,58 @@ internal object PStat : A2uiComponent {
         val tone = properties[ToneProp]
         val icon = properties[IconProp]
         val accessibility = properties.bind(A2uiBasicCatalogV1.Card.AccessibilityProperty)
-        val tinted = !tone.isNullOrBlank() && !tone.equals("neutral", ignoreCase = true) && !tone.equals("default", ignoreCase = true)
-        val colors = toneOf(g, tone)
-        val shape = RoundedCornerShape(12.dp)
+        val semantic = tone?.lowercase()?.trim()
+        val valColor = when (semantic) {
+            "good" -> g.success
+            "bad" -> g.danger
+            "warn" -> g.warning
+            else -> g.ink
+        }
         Column(
             modifier
-                .clip(shape)
-                .background(if (tinted) colors.soft else g.surface2)
-                .border(1.dp, if (tinted) colors.border else g.line, shape)
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .padding(vertical = 2.dp)
                 .describedOpt(accessibility),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (!icon.isNullOrBlank()) {
-                    SurfaceGlyph(icon, size = 13.dp, color = if (tinted) colors.fg else g.ink2)
+                    SurfaceGlyph(icon, size = 12.dp, color = g.ink3)
                 }
-                Text(label, style = T.tiny, color = g.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    label.uppercase(),
+                    style = MonoKicker,
+                    color = g.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Text(
                 value,
-                style = T.body.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp),
-                color = if (tinted) colors.fg else g.ink,
+                style = T.body.copy(
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 20.sp,
+                    letterSpacing = (-0.2).sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = valColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!detail.isNullOrBlank()) {
-                Text(detail, style = T.tiny, color = g.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    detail,
+                    style = T.tiny.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                    color = g.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
 }
 
-/** Visual progress bar / gauge with optional label and caption. */
+/** Crisp horizontal progress track using --emphasis ink (or semantic color). */
 internal object PProgress : A2uiComponent {
     private val ValueProp = A2uiProperty.dynamicNumber("value", required = true)
     private val LabelProp = A2uiProperty.dynamicString("label", required = false)
@@ -382,7 +392,7 @@ internal object PProgress : A2uiComponent {
     private val ToneProp = A2uiProperty.string("tone", required = false)
 
     override val name = "Progress"
-    override val description = "A horizontal progress bar or gauge."
+    override val description = "A horizontal progress bar."
     override val properties: List<A2uiProperty<*>> = listOf(
         ValueProp, LabelProp, CaptionProp, ToneProp, A2uiBasicCatalogV1.Card.AccessibilityProperty,
     )
@@ -393,28 +403,28 @@ internal object PProgress : A2uiComponent {
         val raw = properties.bind(ValueProp)?.toFloat() ?: return
         val label = properties.bind(LabelProp)
         val caption = properties.bind(CaptionProp)
-        val tone = properties[ToneProp] ?: "accent"
+        val tone = properties[ToneProp]
         val accessibility = properties.bind(A2uiBasicCatalogV1.Card.AccessibilityProperty)
         val frac = (if (raw > 1f) raw / 100f else raw).coerceIn(0f, 1f)
-        val colors = toneOf(g, tone)
-        Column(modifier.fillMaxWidth().describedOpt(accessibility), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        val fill = if (isSemanticTone(tone)) toneOf(g, tone).fg else g.emphasis
+        Column(modifier.fillMaxWidth().describedOpt(accessibility), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             if (!label.isNullOrBlank() || !caption.isNullOrBlank()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(label.orEmpty(), style = T.small.copy(fontWeight = FontWeight.Medium), color = g.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!caption.isNullOrBlank()) {
                         Spacer(Modifier.width(8.dp))
-                        Text(caption, style = T.tiny, color = g.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(caption, style = MonoKicker, color = g.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50)).background(g.surface2)) {
-                Box(Modifier.fillMaxWidth(frac).height(7.dp).clip(RoundedCornerShape(50)).background(colors.fg))
+            Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(g.surface2)) {
+                Box(Modifier.fillMaxWidth(frac).height(5.dp).clip(RoundedCornerShape(50)).background(fill))
             }
         }
     }
 }
 
-/** Native Canvas line or bar chart for trends, forecasts, and series. */
+/** Editorial Canvas line or bar chart with monospace ticks and ringed endpoint dot. */
 internal object PChart : A2uiComponent {
     private val ValuesProp = A2uiProperty.numberList("values", required = true)
     private val LabelsProp = A2uiProperty.stringList("labels", required = false)
@@ -434,52 +444,52 @@ internal object PChart : A2uiComponent {
         val values = properties[ValuesProp]?.map { it.toFloat() }?.takeIf { it.size >= 2 } ?: return
         val labels = properties[LabelsProp].orEmpty()
         val variant = properties[VariantProp]?.lowercase()?.trim() ?: "line"
-        val tone = properties[ToneProp] ?: "accent"
+        val tone = properties[ToneProp]
         val caption = properties.bind(CaptionProp)
         val accessibility = properties.bind(A2uiBasicCatalogV1.Card.AccessibilityProperty)
-        val colors = toneOf(g, tone)
+        val stroke = if (isSemanticTone(tone)) toneOf(g, tone).fg else g.ink
+        val dotRing = cardBg(g)
 
-        Column(modifier.fillMaxWidth().describedOpt(accessibility), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier.fillMaxWidth().describedOpt(accessibility), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!caption.isNullOrBlank()) {
-                Text(caption, style = T.tiny, color = g.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(caption.uppercase(), style = MonoKicker, color = g.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Canvas(Modifier.fillMaxWidth().height(76.dp)) {
+            Canvas(Modifier.fillMaxWidth().height(64.dp)) {
                 val w = size.width
                 val h = size.height
                 val minV = values.min()
                 val maxV = values.max()
                 val span = (maxV - minV).takeIf { it > 1e-4f } ?: 1f
 
-                // Subtle baseline and mid guide
-                val guide = g.line
-                drawLine(guide, Offset(0f, h - 1f), Offset(w, h - 1f), strokeWidth = 1f)
-                drawLine(guide, Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 1f)
+                drawLine(g.line, Offset(0f, h - 0.5f), Offset(w, h - 0.5f), strokeWidth = 1f)
 
                 if (variant == "bar") {
                     val gap = 6.dp.toPx()
                     val bw = ((w - gap * (values.size - 1)) / values.size).coerceAtLeast(4.dp.toPx())
                     val baseMin = minOf(0f, minV)
                     val barSpan = (maxV - baseMin).takeIf { it > 1e-4f } ?: 1f
-                    val radius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
                     values.forEachIndexed { i, v ->
                         val frac = ((v - baseMin) / barSpan).coerceIn(0.06f, 1f)
                         val bh = frac * (h - 6.dp.toPx())
                         val x = i * (bw + gap)
                         val peak = v == maxV
                         drawRoundRect(
-                            color = if (peak) colors.fg else colors.fg.copy(alpha = 0.55f),
+                            color = if (peak) stroke else stroke.copy(alpha = 0.22f),
                             topLeft = Offset(x, h - bh),
                             size = Size(bw, bh),
                             cornerRadius = radius,
                         )
                     }
                 } else {
+                    val padX = 4.dp.toPx()
                     val padY = 8.dp.toPx()
+                    val usableW = (w - padX * 2f).coerceAtLeast(4f)
                     val usableH = (h - padY * 2f).coerceAtLeast(4f)
-                    val stepX = w / (values.size - 1).coerceAtLeast(1)
+                    val stepX = usableW / (values.size - 1).coerceAtLeast(1)
                     val pts = values.mapIndexed { i, v ->
                         val norm = (v - minV) / span
-                        Offset(i * stepX, padY + (1f - norm) * usableH)
+                        Offset(padX + i * stepX, padY + (1f - norm) * usableH)
                     }
                     val line = Path().apply {
                         moveTo(pts.first().x, pts.first().y)
@@ -498,21 +508,28 @@ internal object PChart : A2uiComponent {
                     }
                     drawPath(
                         fill,
-                        brush = Brush.verticalGradient(listOf(colors.fg.copy(alpha = 0.25f), Color.Transparent), startY = 0f, endY = h),
+                        brush = Brush.verticalGradient(listOf(stroke.copy(alpha = 0.08f), Color.Transparent), startY = 0f, endY = h),
                     )
                     drawPath(
                         line,
-                        color = colors.fg,
-                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        color = stroke,
+                        style = Stroke(width = 1.75.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
                     val last = pts.last()
-                    drawCircle(color = colors.fg, radius = 3.5.dp.toPx(), center = last)
+                    drawCircle(color = dotRing, radius = 4.5.dp.toPx(), center = last)
+                    drawCircle(color = stroke, radius = 3.dp.toPx(), center = last)
                 }
             }
             if (labels.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     labels.take(8).forEach { lbl ->
-                        Text(lbl, style = T.tiny.copy(fontSize = 11.sp), color = g.ink3, maxLines = 1, textAlign = TextAlign.Center)
+                        Text(
+                            lbl.uppercase(),
+                            style = MonoKicker.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                            color = g.ink3,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }
@@ -611,7 +628,7 @@ internal fun SurfaceGlyph(name: String, modifier: Modifier = Modifier, size: Dp 
     Canvas(modifier.size(size)) {
         val u = this.size.minDimension / 24f
         withTransform({ scale(u, u, Offset.Zero) }) {
-            val st = Stroke(width = 1.85f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val st = Stroke(width = 1.75f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             stroke.forEach { drawPath(it, color, style = st) }
             fill.forEach { drawPath(it, color) }
         }
@@ -626,7 +643,7 @@ private fun SurfaceSvgPath(svgPath: String, modifier: Modifier = Modifier, size:
     Canvas(modifier.size(size)) {
         val u = this.size.minDimension / 24f
         withTransform({ scale(u, u, Offset.Zero) }) {
-            drawPath(path, color, style = Stroke(width = 1.85f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(path, color, style = Stroke(width = 1.75f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }

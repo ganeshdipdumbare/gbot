@@ -47,7 +47,6 @@ class SurfacesTest {
         assertEquals("Weather", sf.title)
         assertFalse(sf.interactive)
         assertEquals("Card", part(sf, "root")["component"]!!.jsonPrimitive.content)
-        assertEquals("cool", part(sf, "root")["tone"]!!.jsonPrimitive.content)
         assertEquals("14°C", part(sf, "now")["text"]!!.jsonPrimitive.content)
     }
 

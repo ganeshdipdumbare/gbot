@@ -296,12 +296,12 @@ private object PText : A2uiBasicCatalogV1.Text {
         val g = LocalG.current
         val ink = LocalInk.current
         val style = when (variant) {
-            A2uiBasicCatalogV1.Text.Variant.H1 -> T.title.copy(fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.8).sp)
-            A2uiBasicCatalogV1.Text.Variant.H2 -> T.h2.copy(fontSize = 22.sp, lineHeight = 26.sp, letterSpacing = (-0.4).sp)
-            A2uiBasicCatalogV1.Text.Variant.H3 -> T.h2
-            A2uiBasicCatalogV1.Text.Variant.H4 -> T.body.copy(fontWeight = FontWeight.SemiBold)
-            A2uiBasicCatalogV1.Text.Variant.H5 -> T.small.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            A2uiBasicCatalogV1.Text.Variant.Caption -> T.small.copy(fontSize = 12.5.sp, lineHeight = 17.sp)
+            A2uiBasicCatalogV1.Text.Variant.H1 -> T.title.copy(fontSize = 36.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1.4).sp, fontFeatureSettings = "tnum")
+            A2uiBasicCatalogV1.Text.Variant.H2 -> T.h2.copy(fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.6).sp, fontFeatureSettings = "tnum")
+            A2uiBasicCatalogV1.Text.Variant.H3 -> T.h2.copy(letterSpacing = (-0.3).sp)
+            A2uiBasicCatalogV1.Text.Variant.H4 -> T.body.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp)
+            A2uiBasicCatalogV1.Text.Variant.H5 -> T.small.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            A2uiBasicCatalogV1.Text.Variant.Caption -> T.small.copy(fontSize = 12.5.sp, lineHeight = 17.sp, fontFeatureSettings = "tnum")
             else -> T.body
         }
         val color = ink ?: if (variant == A2uiBasicCatalogV1.Text.Variant.Caption) g.ink2 else g.ink
@@ -412,12 +412,12 @@ private object PColumn : A2uiBasicCatalogV1.Column {
     ) {
         val h = when (align) { A2uiBasicCatalogV1.Column.Align.Center -> Alignment.CenterHorizontally; A2uiBasicCatalogV1.Column.Align.End -> Alignment.End; else -> Alignment.Start }
         val arr = when (justify) {
-            A2uiBasicCatalogV1.Column.Justify.Center -> Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
-            A2uiBasicCatalogV1.Column.Justify.End -> Arrangement.spacedBy(6.dp, Alignment.Bottom)
+            A2uiBasicCatalogV1.Column.Justify.Center -> Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+            A2uiBasicCatalogV1.Column.Justify.End -> Arrangement.spacedBy(8.dp, Alignment.Bottom)
             A2uiBasicCatalogV1.Column.Justify.SpaceBetween -> Arrangement.SpaceBetween
             A2uiBasicCatalogV1.Column.Justify.SpaceAround -> Arrangement.SpaceAround
             A2uiBasicCatalogV1.Column.Justify.SpaceEvenly -> Arrangement.SpaceEvenly
-            else -> Arrangement.spacedBy(6.dp)
+            else -> Arrangement.spacedBy(8.dp)
         }
         Column(modifier.described(accessibility), verticalArrangement = arr, horizontalAlignment = h) {
             for (c in children) {
@@ -451,8 +451,8 @@ private object PDivider : A2uiBasicCatalogV1.Divider {
     @Composable
     override fun A2uiComponentScope.TypedContent(axis: A2uiBasicCatalogV1.Divider.Axis, accessibility: AccessibilityAttributes?, modifier: Modifier) {
         val g = LocalG.current
-        if (axis == A2uiBasicCatalogV1.Divider.Axis.Vertical) Box(modifier.width(1.dp).height(24.dp).background(g.line))
-        else Box(modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(g.line))
+        if (axis == A2uiBasicCatalogV1.Divider.Axis.Vertical) Box(modifier.width(0.75.dp).height(24.dp).background(g.line))
+        else Box(modifier.fillMaxWidth().padding(vertical = 4.dp).height(0.75.dp).background(g.line))
     }
 }
 

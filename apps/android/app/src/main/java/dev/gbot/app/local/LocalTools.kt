@@ -32,26 +32,27 @@ import java.util.concurrent.TimeUnit
  */
 internal const val GLANCE_EXAMPLE =
     """{"title":"Weather","components":[""" +
-        """{"id":"root","component":"Card","tone":"cool","child":"c"},""" +
-        """{"id":"c","component":"Column","children":["top","hero","stats","d","fc"]},""" +
+        """{"id":"root","component":"Card","child":"c"},""" +
+        """{"id":"c","component":"Column","children":["top","hero","d1","stats","d2","fc"]},""" +
         """{"id":"top","component":"Row","justify":"spaceBetween","align":"center","children":["where","cond"]},""" +
         """{"id":"where","component":"Text","text":"Berlin · Today","variant":"h4"},""" +
-        """{"id":"cond","component":"Badge","text":"Light rain","tone":"cool","icon":"rain"},""" +
+        """{"id":"cond","component":"Badge","text":"Light rain","tone":"cool"},""" +
         """{"id":"hero","component":"Row","justify":"spaceBetween","align":"center","children":["tempCol","ic"]},""" +
         """{"id":"tempCol","component":"Column","children":["now","hl"]},""" +
         """{"id":"now","component":"Text","text":"14°C","variant":"h1"},""" +
         """{"id":"hl","component":"Text","text":"Feels like 12° · H 16° / L 9°","variant":"caption"},""" +
-        """{"id":"ic","component":"Icon","name":"rain","size":"xl","tone":"cool"},""" +
+        """{"id":"ic","component":"Icon","name":"rain","size":"xl"},""" +
+        """{"id":"d1","component":"Divider"},""" +
         """{"id":"stats","component":"Row","children":["s1","s2","s3"]},""" +
-        """{"id":"s1","component":"Stat","label":"Rain","value":"70%","icon":"drop","tone":"cool","weight":1},""" +
+        """{"id":"s1","component":"Stat","label":"Rain","value":"70%","icon":"drop","weight":1},""" +
         """{"id":"s2","component":"Stat","label":"Wind","value":"12 km/h","icon":"wind","weight":1},""" +
         """{"id":"s3","component":"Stat","label":"Humidity","value":"78%","icon":"thermometer","weight":1},""" +
-        """{"id":"d","component":"Divider"},""" +
-        """{"id":"fc","component":"List","direction":"horizontal","children":["d1","d2","d3","d4"]},""" +
-        """{"id":"d1","component":"Stat","label":"Tue","value":"16°","detail":"10°","icon":"partlyCloudy"},""" +
-        """{"id":"d2","component":"Stat","label":"Wed","value":"19°","detail":"11°","icon":"sun","tone":"warm"},""" +
-        """{"id":"d3","component":"Stat","label":"Thu","value":"15°","detail":"9°","icon":"rain","tone":"cool"},""" +
-        """{"id":"d4","component":"Stat","label":"Fri","value":"18°","detail":"10°","icon":"sun","tone":"warm"}]}"""
+        """{"id":"d2","component":"Divider"},""" +
+        """{"id":"fc","component":"List","direction":"horizontal","children":["d_1","d_2","d_3","d_4"]},""" +
+        """{"id":"d_1","component":"Stat","label":"Tue","value":"16°","detail":"10°","icon":"partlyCloudy"},""" +
+        """{"id":"d_2","component":"Stat","label":"Wed","value":"19°","detail":"11°","icon":"sun"},""" +
+        """{"id":"d_3","component":"Stat","label":"Thu","value":"15°","detail":"9°","icon":"rain"},""" +
+        """{"id":"d_4","component":"Stat","label":"Fri","value":"18°","detail":"10°","icon":"sun"}]}"""
 
 /** Models sometimes wrap a value in quotes; keep the words, not the quotes. */
 internal fun unquote(s: String): String = plainText(s).removeSurrounding("'").trim()
@@ -261,8 +262,8 @@ fun choiceLines(raw: String, max: Int): List<String> {
                 "at a glance (weather, a flight, parcel or train status, a stock or price, a score, a route, an event, a contact, key numbers), " +
                 "a list to compare, a choice or a short form. For a list of 2 to 12 things to compare (hotels, products, places) " +
                 "just give items. For anything else give components: a flat list where each has an id, a component type and its properties, containers name their children by id, and one has the id \"root\". " +
-                "Design a real widget tailored to the data — never a plain box with stacked text lines: pick a matching Card tone, pair a hero h1 figure with an Icon and Badge in a Row (justify: spaceBetween, align: center), " +
-                "put supporting figures in a Row of Stat tiles (weight: 1) or a horizontal List, use Progress for percentages/stages, Chart for trends/series, and Tabs when there are multiple views. " +
+                "Design a clean, restrained native widget tailored to the data — never a plain box with stacked text lines: pair a hero h1 figure with an Icon and Badge in a Row (justify: spaceBetween, align: center), " +
+                "separate sections with Divider, put supporting figures in a Row of Stat items (weight: 1) or a horizontal List, use Progress for percentages/stages, Chart for trends/series, and Tabs for multiple views. Use tone sparingly for real meaning (good/bad/warn/accent). " +
                 "Parts (tone is default|accent|warm|cool|good|warn|bad): " +
                 "Card{child, tone}; Row{children:[ids], justify: start|center|end|spaceBetween, align: start|center|end}; Column{children:[ids], justify, align}; " +
                 "List{children:[ids], direction: vertical|horizontal}; Tabs{tabs:[{title, child}]}; Divider; " +
