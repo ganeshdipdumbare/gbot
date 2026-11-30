@@ -190,4 +190,23 @@ class SurfaceShots {
         rule.waitForIdle()
         rule.onNodeWithText("Target ${'$'}250").assertExists()
     }
+
+    @Test
+    fun aLongTitleBesideABadgeWrapsInsteadOfCuttingOffTheBadge() {
+        val sf = Surfaces.build(Json.parseToJsonElement("""{"title":"Bagdogra (IXB) → Kalimpong","components":[
+            {"id":"root","component":"Card","child":"col"},
+            {"id":"col","component":"Column","children":["top","price"]},
+            {"id":"top","component":"Row","justify":"spaceBetween","align":"center","children":["lbl","badge"]},
+            {"id":"lbl","component":"Text","text":"Bagdogra Airport (IXB) → Maina Suite, Kalimpong","variant":"h4"},
+            {"id":"badge","component":"Badge","text":"Booked","tone":"good"},
+            {"id":"price","component":"Text","text":"₹3,000–3,500","variant":"h1"}]}""").jsonObject) { null }
+        val m = Message(
+            id = "b1", botId = "bot1", role = "event", content = "Bagdogra (IXB) → Kalimpong", createdAt = "2026-12-01T00:00:00Z",
+            data = buildJsonObject { put("kind", "ui"); put("title", "Bagdogra (IXB) → Kalimpong"); put("surface", sf.spec) },
+        )
+        rule.setContent { Page { SurfaceRow(m, null) } }
+        save("surface-badge-wrap")
+        rule.onNodeWithText("Booked").assertExists()
+        rule.onNodeWithText("Bagdogra Airport (IXB) → Maina Suite, Kalimpong").assertExists()
+    }
 }

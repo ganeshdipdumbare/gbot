@@ -76,6 +76,9 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.gbot.app.GbotApp
@@ -287,6 +290,10 @@ private fun A2uiComponentScope.weightOf(ref: A2uiComponentReference): Float? =
     (observeA2uiComponentState(ref) as? A2uiComponentState.Success)?.component?.properties
         ?.let { runCatching { it[A2uiBasicCatalogV1.WeightProperty] }.getOrNull() }?.toFloat()?.takeIf { it > 0f }
 
+@Composable
+private fun A2uiComponentScope.typeOf(ref: A2uiComponentReference): String? =
+    (observeA2uiComponentState(ref) as? A2uiComponentState.Success)?.component?.type
+
 private fun Modifier.described(a: AccessibilityAttributes?): Modifier =
     a?.label?.let { l -> semantics { contentDescription = l } } ?: this
 
@@ -377,16 +384,29 @@ private object PImage : A2uiBasicCatalogV1.Image {
     }
 }
 
+// Reserves at least [minGap] between children when Row distributes remaining
+// space to weighted children, while keeping SpaceBetween/Around/Evenly layout.
+private fun minSpaced(base: Arrangement.Horizontal, minGap: Dp = 8.dp): Arrangement.Horizontal =
+    object : Arrangement.Horizontal {
+        override val spacing: Dp = minGap
+        override fun Density.arrange(totalSize: Int, sizes: IntArray, layoutDirection: LayoutDirection, outPositions: IntArray) {
+            with(base) { arrange(totalSize, sizes, layoutDirection, outPositions) }
+        }
+    }
+
 private fun hArrange(j: A2uiBasicCatalogV1.Row.Justify): Arrangement.Horizontal {
     return when (j) {
         A2uiBasicCatalogV1.Row.Justify.Center -> Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         A2uiBasicCatalogV1.Row.Justify.End -> Arrangement.spacedBy(8.dp, Alignment.End)
-        A2uiBasicCatalogV1.Row.Justify.SpaceBetween -> Arrangement.SpaceBetween
-        A2uiBasicCatalogV1.Row.Justify.SpaceAround -> Arrangement.SpaceAround
-        A2uiBasicCatalogV1.Row.Justify.SpaceEvenly -> Arrangement.SpaceEvenly
+        A2uiBasicCatalogV1.Row.Justify.SpaceBetween -> minSpaced(Arrangement.SpaceBetween)
+        A2uiBasicCatalogV1.Row.Justify.SpaceAround -> minSpaced(Arrangement.SpaceAround)
+        A2uiBasicCatalogV1.Row.Justify.SpaceEvenly -> minSpaced(Arrangement.SpaceEvenly)
         else -> Arrangement.spacedBy(8.dp)
     }
 }
+
+private val CompactInRow = setOf("Badge", "Icon", "Button", "Image")
+private val FlexibleInRow = setOf("Text", "Column", "Stat", "Progress")
 
 private object PRow : A2uiBasicCatalogV1.Row {
     @Composable
@@ -395,10 +415,19 @@ private object PRow : A2uiBasicCatalogV1.Row {
         accessibility: AccessibilityAttributes?, modifier: Modifier,
     ) {
         val v = when (align) { A2uiBasicCatalogV1.Row.Align.Start -> Alignment.Top; A2uiBasicCatalogV1.Row.Align.End -> Alignment.Bottom; A2uiBasicCatalogV1.Row.Align.Center -> Alignment.CenterVertically; else -> Alignment.Top }
+        val specs = children.map { c -> Triple(c, weightOf(c), typeOf(c)) }
+        // Measure compact siblings (Badge, Icon, Button, Image) first at their
+        // natural width, and let unweighted flexible siblings (Text, Column…)
+        // wrap in the remaining space instead of squeezing pills to "Boo…".
+        val hasCompact = specs.any { (_, w, t) -> w == null && t in CompactInRow }
         Row(modifier.fillMaxWidth().described(accessibility), horizontalArrangement = hArrange(justify), verticalAlignment = v) {
-            for (c in children) {
-                val w = weightOf(c)
-                Child(c, if (w != null) Modifier.weight(w) else Modifier)
+            for ((c, w, t) in specs) {
+                val mod = when {
+                    w != null -> Modifier.weight(w)
+                    hasCompact && t in FlexibleInRow -> Modifier.weight(1f, fill = false)
+                    else -> Modifier
+                }
+                Child(c, mod)
             }
         }
     }

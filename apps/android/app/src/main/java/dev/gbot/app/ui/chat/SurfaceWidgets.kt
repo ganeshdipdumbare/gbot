@@ -10,6 +10,7 @@ import androidx.a2ui.compose.ui.catalog.A2uiBasicCatalogV1.AccessibilityAttribut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -49,7 +50,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -182,7 +182,7 @@ internal object PTabs : A2uiBasicCatalogV1.Tabs {
         val idx = selected.coerceIn(0, tabs.lastIndex)
         Column(modifier.fillMaxWidth().describedOpt(accessibility)) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 tabs.forEachIndexed { i, tab ->
@@ -200,7 +200,6 @@ internal object PTabs : A2uiBasicCatalogV1.Tabs {
                             style = T.tiny.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
                             color = if (on) g.onEmphasis else g.ink2,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -303,8 +302,6 @@ internal object PBadge : A2uiComponent {
                     fontFeatureSettings = "tnum",
                 ),
                 color = if (semantic) colors.fg else g.ink2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -354,8 +351,6 @@ internal object PStat : A2uiComponent {
                     label.uppercase(),
                     style = MonoKicker,
                     color = g.ink3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
@@ -368,16 +363,12 @@ internal object PStat : A2uiComponent {
                     fontFeatureSettings = "tnum",
                 ),
                 color = valColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             if (!detail.isNullOrBlank()) {
                 Text(
                     detail,
                     style = T.tiny.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
                     color = g.ink3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -409,11 +400,10 @@ internal object PProgress : A2uiComponent {
         val fill = if (isSemanticTone(tone)) toneOf(g, tone).fg else g.emphasis
         Column(modifier.fillMaxWidth().describedOpt(accessibility), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             if (!label.isNullOrBlank() || !caption.isNullOrBlank()) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(label.orEmpty(), style = T.small.copy(fontWeight = FontWeight.Medium), color = g.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label.orEmpty(), style = T.small.copy(fontWeight = FontWeight.Medium), color = g.ink, modifier = Modifier.weight(1f))
                     if (!caption.isNullOrBlank()) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(caption, style = MonoKicker, color = g.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(caption, style = MonoKicker, color = g.ink3)
                     }
                 }
             }
@@ -452,7 +442,7 @@ internal object PChart : A2uiComponent {
 
         Column(modifier.fillMaxWidth().describedOpt(accessibility), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!caption.isNullOrBlank()) {
-                Text(caption.uppercase(), style = MonoKicker, color = g.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(caption.uppercase(), style = MonoKicker, color = g.ink3)
             }
             Canvas(Modifier.fillMaxWidth().height(64.dp)) {
                 val w = size.width

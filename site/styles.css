@@ -162,7 +162,7 @@ h1 {
   outline: 0;
 }
 .stage.is-live canvas { opacity: 1; }
-.hero-stage { height: clamp(240px, 38vh, 400px); margin-top: clamp(-44px, -4vh, -14px); }
+.hero-stage { height: clamp(280px, 40vh, 400px); margin-top: 8px; }
 /* The flat crew, for browsers without WebGL. */
 .flat { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: clamp(4px, 1.6vw, 22px); padding: 0 var(--gutter); }
 .flat svg { flex: 0 1 132px; min-width: 0; height: auto; }

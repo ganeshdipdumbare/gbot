@@ -949,35 +949,23 @@ class Hero extends Stage {
   }
 
   fit(aspect) {
-    const wide = aspect >= 2.15;
-    const n = this.bots.length;
-    let extent;
-    if (wide) {
-      const gap = 1.2;
-      this.bots.forEach((b, i) => {
-        b.size = 1;
-        b.root.position.set((i - (n - 1) / 2) * gap, 0, i % 2 ? -0.3 : 0.12);
-      });
-      extent = (n - 1) * gap + 1.5;
-    } else {
-      // Narrow stages get a huddle, seen from a little higher so the
-      // back row clears the front. The bots with jobs stand behind,
-      // where a word above their heads covers nobody.
-      const gap = 0.98;
-      this.bots.forEach((b, i) => {
-        const backRow = i % 2 === 1, col = Math.floor(i / 2);
-        b.size = backRow ? 1.04 : 0.94;
-        b.root.position.set((col - 1.5) * gap + (backRow ? -0.25 : 0.25), 0, backRow ? -1.15 : 0.15);
-      });
-      extent = 3 * gap + 0.5 + 1.05;
-    }
+    // A cozy two-row huddle on every screen, seen from a little higher so
+    // the back row clears the front. The bots with jobs stand behind,
+    // where a word above their heads covers nobody.
+    const gap = 0.98;
+    this.bots.forEach((b, i) => {
+      const backRow = i % 2 === 1, col = Math.floor(i / 2);
+      b.size = backRow ? 1.04 : 0.94;
+      b.root.position.set((col - 1.5) * gap + (backRow ? -0.25 : 0.25), 0, backRow ? -1.15 : 0.15);
+    });
+    const extent = 3 * gap + 0.5 + 1.05;
     for (const b of this.bots) b.root.scale.setScalar(b.size);
     const tan = Math.tan((this.camera.fov * DEG) / 2);
-    const tall = 2.05; // bots, the hop above them and room for a word
+    const tall = 2.35; // bots, the hop above them and room for a word
     const d = Math.max(extent / 2 / (tan * aspect), tall / 2 / tan);
     const view = 2 * d * tan;
     const lookY = view / 2 - Math.max(0.3, view * 0.1);
-    const lift = (wide ? 9 : 21) * DEG;
+    const lift = 21 * DEG;
     this.camera.position.set(0, lookY + Math.sin(lift) * d, Math.cos(lift) * d);
     this.camera.lookAt(0, lookY, 0);
   }
