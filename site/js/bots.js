@@ -13,6 +13,8 @@ const U = 0.01;        // one unit of the 100-box, in world units
 const EYE_LIFT = 0.0045;
 const GAMMA_R = 0.88;
 const GAMMA_Z = 0.92;
+const CLOUD_GAMMA_R = 0.78;
+const CLOUD_GAMMA_Z = 0.62;
 const SQ_P = 3.4;
 const SQ_C = 0.37;
 const PILL_HALF_L = 0.2;
@@ -36,7 +38,7 @@ const shapeMeta = {
   square: { depth: SQ_C, cy: 0.4 },
   triangle: { depth: 0.34, cy: 0.28 },
   hexagon: { depth: 0.36 },
-  cloud: { depth: 0.34 },
+  cloud: { depth: 0.25 },
   arch: { depth: 0.36 },
   diamond: { depth: 0.34 },
 };
@@ -81,6 +83,9 @@ function outline(shape) {
   const meta = shapeMeta[s];
   const cx = 0;
   const cy = meta.cy ?? (s === "cloud" ? (floor - 51) * U : height * 0.5);
+  let sumR = 0;
+  for (const p of pts) sumR += Math.hypot(p[0] - cx, p[1] - cy);
+  const avgR = sumR / pts.length;
   const analytic = s === "circle" || s === "pill" || s === "square";
   return {
     shape: s,
@@ -90,6 +95,7 @@ function outline(shape) {
     cx,
     cy,
     depth: meta.depth,
+    avgR,
     face: [(b.face[0] - 50) * U, (floor - b.face[1]) * U],
     eyeScale: b.eyeScale,
     radii: analytic ? null : buildRadii(pts, cx, cy),
@@ -103,6 +109,11 @@ function rayRadius(radii, dx, dy) {
   const i1 = (i0 + 1) % RADII_BINS;
   const t = f - Math.floor(f);
   return radii[i0] + (radii[i1] - radii[i0]) * t;
+}
+
+function cloudBlend(absSinPhi) {
+  const t = Math.min(1, absSinPhi / 0.78);
+  return t * t * (3 - 2 * t);
 }
 
 function surfaceZ(o, x, y) {
@@ -119,8 +130,18 @@ function surfaceZ(o, x, y) {
   const dx = x - o.cx;
   const r = Math.hypot(dx, dy);
   if (r < 1e-6) return o.depth;
-  const R = rayRadius(o.radii, dx, dy);
-  const rho = Math.min(0.995, r / R);
+  const rawR = rayRadius(o.radii, dx, dy);
+  if (o.shape === "cloud") {
+    let rr = o.avgR, sinPhi = 1;
+    for (let it = 0; it < 4; it++) {
+      const rho = Math.min(0.995, r / rr);
+      const cosPhi = Math.pow(rho, 1 / CLOUD_GAMMA_R);
+      sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
+      rr = rawR + (o.avgR - rawR) * cloudBlend(sinPhi);
+    }
+    return o.depth * Math.pow(sinPhi, CLOUD_GAMMA_Z);
+  }
+  const rho = Math.min(0.995, r / rawR);
   const cosPhi = Math.pow(rho, 1 / GAMMA_R);
   const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
   return o.depth * Math.pow(sinPhi, GAMMA_Z);
@@ -280,15 +301,26 @@ function buildDome(o) {
   const position = new Float32Array(count * 3);
   const normal = new Float32Array(count * 3);
   const color = new Float32Array(count * 3);
+  const isCloud = o.shape === "cloud";
+  const gR = isCloud ? CLOUD_GAMMA_R : GAMMA_R;
+  const gZ = isCloud ? CLOUD_GAMMA_Z : GAMMA_Z;
   for (let j = 0; j <= rings; j++) {
     const phi = (Math.PI / 2) * (1 - (2 * j) / rings);
-    const s = Math.pow(Math.max(0, Math.cos(phi)), GAMMA_R);
+    const s = Math.pow(Math.max(0, Math.cos(phi)), gR);
     const sp = Math.sin(phi);
-    const z = o.depth * (sp < 0 ? -Math.pow(-sp, GAMMA_Z) : Math.pow(sp, GAMMA_Z));
+    const z = o.depth * (sp < 0 ? -Math.pow(-sp, gZ) : Math.pow(sp, gZ));
+    // Smooth the scalloped cloud petals into a clean, crease-free cushion across the face.
+    const blend = isCloud ? cloudBlend(Math.abs(sp)) : 0;
     for (let i = 0; i < n; i++) {
       const k = (j * n + i) * 3;
-      position[k] = o.cx + (pts[i][0] - o.cx) * s;
-      position[k + 1] = o.cy + (pts[i][1] - o.cy) * s;
+      const dx = pts[i][0] - o.cx, dy = pts[i][1] - o.cy;
+      let scale = s;
+      if (blend > 0) {
+        const ri = Math.hypot(dx, dy) || 1;
+        scale = s * (ri + (o.avgR - ri) * blend) / ri;
+      }
+      position[k] = o.cx + dx * scale;
+      position[k + 1] = o.cy + dy * scale;
       position[k + 2] = z;
       const v = vertexShade(position[k + 1], o.height);
       color[k] = color[k + 1] = color[k + 2] = v;

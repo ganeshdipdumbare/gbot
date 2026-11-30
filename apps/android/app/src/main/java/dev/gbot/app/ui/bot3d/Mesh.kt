@@ -23,6 +23,8 @@ private const val GAMMA_R = 0.88
 private const val GAMMA_Z = 0.92
 private const val SQ_P = 3.4
 private const val SQ_C = 0.37
+private const val CLOUD_GAMMA_R = 0.78
+private const val CLOUD_GAMMA_Z = 0.62
 private const val PILL_HALF_L = 0.20
 private const val PILL_R = 0.28
 private const val CIRCLE_R = 0.41
@@ -137,6 +139,7 @@ private fun shapeDepth(shape: String): Float = when (shape) {
     "pill" -> PILL_R.toFloat()
     "square" -> SQ_C.toFloat()
     "hexagon", "arch" -> 0.36f
+    "cloud" -> 0.25f
     else -> 0.34f
 }
 
@@ -167,7 +170,7 @@ internal class Outline(
     val shape: String,
     val xs: FloatArray, val ys: FloatArray,
     val height: Float, val width: Float,
-    val cx: Float, val cy: Float, val depth: Float,
+    val cx: Float, val cy: Float, val depth: Float, val avgR: Float,
     val faceX: Float, val faceY: Float, val eyeScale: Float,
     val radii: FloatArray?,
 )
@@ -197,11 +200,14 @@ internal fun outline(shape: String): Outline {
         "cloud" -> ((floor - 51) * U).toFloat()
         else -> (height * 0.5).toFloat()
     }
+    var sumR = 0.0
+    for (i in xs.indices) sumR += hypot((xs[i] - cx).toDouble(), (ys[i] - cy).toDouble())
+    val avgR = (sumR / xs.size).toFloat()
     val analytic = key == "circle" || key == "pill" || key == "square"
     return Outline(
         key, xs, ys,
         height.toFloat(), (width * 2).toFloat(),
-        cx, cy, shapeDepth(key),
+        cx, cy, shapeDepth(key), avgR,
         ((b.face[0] - 50) * U).toFloat(), ((floor - b.face[1]) * U).toFloat(), b.eyeScale,
         if (analytic) null else buildRadii(xs, ys, cx, cy),
     )
@@ -215,6 +221,11 @@ private fun rayRadius(radii: FloatArray, dx: Double, dy: Double): Double {
     val i1 = (i0 + 1) % RADII_BINS
     val t = f - floor(f)
     return radii[i0] + (radii[i1] - radii[i0]) * t
+}
+
+private fun cloudBlend(absSinPhi: Double): Double {
+    val t = min(1.0, absSinPhi / 0.78)
+    return t * t * (3.0 - 2.0 * t)
 }
 
 internal fun surfaceZ(o: Outline, x: Double, y: Double): Double {
@@ -234,11 +245,23 @@ internal fun surfaceZ(o: Outline, x: Double, y: Double): Double {
             val r = hypot(dx, dy)
             if (r < 1e-6) o.depth.toDouble()
             else {
-                val rr = rayRadius(o.radii!!, dx, dy)
-                val rho = min(0.995, r / rr)
-                val cosPhi = rho.pow(1.0 / GAMMA_R)
-                val sinPhi = sqrt(max(0.0, 1.0 - cosPhi * cosPhi))
-                o.depth * sinPhi.pow(GAMMA_Z)
+                val rawR = rayRadius(o.radii!!, dx, dy)
+                if (o.shape == "cloud") {
+                    var rr = o.avgR.toDouble()
+                    var sinPhi = 1.0
+                    repeat(4) {
+                        val rho = min(0.995, r / rr)
+                        val cosPhi = rho.pow(1.0 / CLOUD_GAMMA_R)
+                        sinPhi = sqrt(max(0.0, 1.0 - cosPhi * cosPhi))
+                        rr = rawR + (o.avgR - rawR) * cloudBlend(sinPhi)
+                    }
+                    o.depth * sinPhi.pow(CLOUD_GAMMA_Z)
+                } else {
+                    val rho = min(0.995, r / rawR)
+                    val cosPhi = rho.pow(1.0 / GAMMA_R)
+                    val sinPhi = sqrt(max(0.0, 1.0 - cosPhi * cosPhi))
+                    o.depth * sinPhi.pow(GAMMA_Z)
+                }
             }
         }
     }
@@ -377,15 +400,25 @@ private fun buildDome(o: Outline): MeshData {
     val n = o.xs.size; val rings = 24
     val count = (rings + 1) * n
     val v = FloatArray(count * STRIDE)
+    val isCloud = o.shape == "cloud"
+    val gR = if (isCloud) CLOUD_GAMMA_R else GAMMA_R
+    val gZ = if (isCloud) CLOUD_GAMMA_Z else GAMMA_Z
     for (j in 0..rings) {
         val phi = (PI / 2) * (1 - 2.0 * j / rings)
-        val s = max(0.0, cos(phi)).pow(GAMMA_R).toFloat()
+        val s = max(0.0, cos(phi)).pow(gR)
         val sp = sin(phi)
-        val z = (o.depth * if (sp < 0) -(-sp).pow(GAMMA_Z) else sp.pow(GAMMA_Z)).toFloat()
+        val z = (o.depth * if (sp < 0) -(-sp).pow(gZ) else sp.pow(gZ)).toFloat()
+        // Smooth the scalloped cloud petals into a clean, crease-free cushion across the face.
+        val blend = if (isCloud) cloudBlend(abs(sp)) else 0.0
         for (i in 0 until n) {
             val off = (j * n + i) * STRIDE
-            v[off] = o.cx + (o.xs[i] - o.cx) * s
-            v[off + 1] = o.cy + (o.ys[i] - o.cy) * s
+            val dx = (o.xs[i] - o.cx).toDouble(); val dy = (o.ys[i] - o.cy).toDouble()
+            val scale = if (blend > 0.0) {
+                val ri = hypot(dx, dy).takeIf { it > 0.0 } ?: 1.0
+                s * (ri + (o.avgR - ri) * blend) / ri
+            } else s
+            v[off] = (o.cx + dx * scale).toFloat()
+            v[off + 1] = (o.cy + dy * scale).toFloat()
             v[off + 2] = z
             v[off + 6] = vertexShade(v[off + 1], o.height)
         }
