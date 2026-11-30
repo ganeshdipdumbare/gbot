@@ -104,9 +104,9 @@ const visibleTo = `((b.owner_id = $2 AND EXISTS (SELECT 1 FROM space_members sm 
 	OR (bm.user_id IS NOT NULL AND b.visibility <> 'private') OR
 	(b.visibility = 'team' AND EXISTS (SELECT 1 FROM space_members sm WHERE sm.space_id = b.space_id AND sm.user_id = $2)))`
 
-// ListBots returns the bots the viewer can use in the space, pinned first,
-// then by the viewer's most recent activity. Each carries the viewer's
-// last message in its own chat.
+// ListBots returns the bots the viewer can use in the space: the main bot
+// first, then pinned, then in creation order (oldest first, newest at the
+// bottom). Each carries the viewer's last message in its own chat.
 func (s *Store) ListBots(ctx context.Context, spaceID, viewerID string) ([]*Bot, error) {
 	rows, err := s.DB.Query(ctx, `SELECT `+botCols+`, bm.role, m.id, m.role, m.content, m.created_at
 		FROM bots b
@@ -115,7 +115,7 @@ func (s *Store) ListBots(ctx context.Context, spaceID, viewerID string) ([]*Bot,
 			WHERE bot_id = b.id AND group_id IS NULL AND chat_user_id = $2 AND role IN ('user','bot')
 			ORDER BY created_at DESC, id DESC LIMIT 1) m ON true
 		WHERE b.space_id = $1 AND b.archived_at IS NULL AND `+visibleTo+`
-		ORDER BY b.main DESC, b.pinned DESC, COALESCE(m.created_at, b.created_at) DESC`, spaceID, viewerID)
+		ORDER BY b.main DESC, b.pinned DESC, b.created_at ASC, b.id ASC`, spaceID, viewerID)
 	if err != nil {
 		return nil, err
 	}
