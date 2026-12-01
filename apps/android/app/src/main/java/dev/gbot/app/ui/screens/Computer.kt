@@ -3,8 +3,13 @@ package dev.gbot.app.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -43,9 +48,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -231,6 +238,8 @@ fun ComputerScreen(nav: NavHostController, id: String, take: Boolean) {
 
 private val keyRow = listOf("Enter" to "Return", "⌫" to "BackSpace", "Tab" to "Tab", "Esc" to "Escape", "←" to "Left", "↑" to "Up", "↓" to "Down", "→" to "Right", "Ctrl+C" to "ctrl+c", "Ctrl+V" to "ctrl+v", "Ctrl+A" to "ctrl+a")
 
+private data class TapPulse(val id: Long, val x: Float, val y: Float, val kind: String)
+
 /**
  * The screen, full size. Watching sends nothing, so the bot keeps working.
  * With control: tap clicks, double-tap double-clicks, long-press
@@ -239,15 +248,28 @@ private val keyRow = listOf("Enter" to "Return", "⌫" to "BackSpace", "Tab" to 
 @Composable
 private fun ComputerView(bot: Bot, control: Boolean, onControl: (Boolean) -> Unit, onClose: () -> Unit) {
     val app = GbotApp.instance
+    val g = LocalG.current
     val s by app.store.state.collectAsState()
     val status = s.computers[bot.id]
     val scope = rememberCoroutineScope()
     var holding by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var typed by remember { mutableStateOf(TextFieldValue("​", TextRange(1))) }
+    var pulse by remember { mutableStateOf<TapPulse?>(null) }
+    val pulseProgress = remember { Animatable(1f) }
     val focus = remember { FocusRequester() }
     val kb = LocalSoftwareKeyboardController.current
     val frame = rememberStream(bot.id, status?.state == "on")
+
+    LaunchedEffect(pulse?.id) {
+        if (pulse == null) return@LaunchedEffect
+        pulseProgress.snapTo(0f)
+        pulseProgress.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+        pulse = null
+    }
+    fun showPulse(x: Float, y: Float, kind: String) {
+        pulse = TapPulse(System.nanoTime(), x, y, kind)
+    }
 
     // Inputs go one at a time, in order.
     val queue = remember { Channel<JsonObject>(Channel.UNLIMITED) }
@@ -309,13 +331,31 @@ private fun ComputerView(bot: Bot, control: Boolean, onControl: (Boolean) -> Uni
             }
             Box(Modifier.weight(1f).fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
                 Box(
-                    Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(14.dp)).background(Color.Black)
+                    Modifier.fillMaxWidth().aspectRatio(1.6f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, if (holding) g.live.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+                        .background(Color.Black)
                         .pointerInput(holding) {
                             if (!holding) return@pointerInput
                             detectTapGestures(
-                                onTap = { o -> flushText(); send(buildJsonObject { put("type", "click"); put("x", o.x / size.width); put("y", o.y / size.height) }) },
-                                onDoubleTap = { o -> flushText(); send(buildJsonObject { put("type", "dblclick"); put("x", o.x / size.width); put("y", o.y / size.height) }) },
-                                onLongPress = { o -> flushText(); send(buildJsonObject { put("type", "rightclick"); put("x", o.x / size.width); put("y", o.y / size.height) }) },
+                                onTap = { o ->
+                                    flushText()
+                                    val nx = o.x / size.width; val ny = o.y / size.height
+                                    showPulse(nx, ny, "click")
+                                    send(buildJsonObject { put("type", "click"); put("x", nx); put("y", ny) })
+                                },
+                                onDoubleTap = { o ->
+                                    flushText()
+                                    val nx = o.x / size.width; val ny = o.y / size.height
+                                    showPulse(nx, ny, "dblclick")
+                                    send(buildJsonObject { put("type", "dblclick"); put("x", nx); put("y", ny) })
+                                },
+                                onLongPress = { o ->
+                                    flushText()
+                                    val nx = o.x / size.width; val ny = o.y / size.height
+                                    showPulse(nx, ny, "rightclick")
+                                    send(buildJsonObject { put("type", "rightclick"); put("x", nx); put("y", ny) })
+                                },
                             )
                         }
                         .pointerInput(holding) {
@@ -326,6 +366,21 @@ private fun ComputerView(bot: Bot, control: Boolean, onControl: (Boolean) -> Uni
                 ) {
                     if (frame != null) Image(frame, "${bot.name}'s screen", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
                     else Text(when (status?.state) { "starting" -> "Waking up…"; "on" -> "Connecting to the screen…"; else -> "Its computer is asleep" }, style = T.small, color = Color.White.copy(alpha = 0.6f))
+                    pulse?.let { p ->
+                        val t = pulseProgress.value
+                        val color = if (p.kind == "rightclick") Color.White else g.live
+                        Canvas(Modifier.fillMaxSize()) {
+                            val center = Offset(p.x * size.width, p.y * size.height)
+                            val fillR = (6.dp + 14.dp * t).toPx()
+                            val ringR = (7.dp + 22.dp * t).toPx()
+                            drawCircle(color.copy(alpha = 0.3f * (1f - t)), radius = fillR, center = center)
+                            drawCircle(color.copy(alpha = 0.9f * (1f - t)), radius = ringR, center = center, style = Stroke(width = 2.dp.toPx()))
+                            if (p.kind == "dblclick" && t > 0.18f) {
+                                val t2 = ((t - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                                drawCircle(color.copy(alpha = 0.8f * (1f - t2)), radius = (7.dp + 22.dp * t2).toPx(), center = center, style = Stroke(width = 1.5.dp.toPx()))
+                            }
+                        }
+                    }
                 }
             }
             if (error.isNotEmpty()) Text(error, style = T.small, color = Color(0xFFFFA49A), modifier = Modifier.fillMaxWidth().padding(4.dp), textAlign = TextAlign.Center)

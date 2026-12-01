@@ -112,3 +112,16 @@ body {
 }
 .code-block:hover .copy-code, .copy-code:focus-visible { opacity: 1; }
 .copy-code:hover { color: var(--ink); }
+
+/* Remote computer pointer feedback while the user has control. */
+@keyframes ptr-ripple {
+  from { transform: translate(-50%, -50%) scale(0.35); opacity: 0.9; }
+  to { transform: translate(-50%, -50%) scale(2.4); opacity: 0; }
+}
+@keyframes ptr-fill {
+  from { transform: translate(-50%, -50%) scale(0.25); opacity: 0.55; }
+  to { transform: translate(-50%, -50%) scale(1.7); opacity: 0; }
+}
+.ptr-ripple { animation: ptr-ripple 440ms cubic-bezier(0.2, 0.7, 0.2, 1) forwards; }
+.ptr-ripple-late { animation: ptr-ripple 520ms 85ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.ptr-fill { animation: ptr-fill 360ms cubic-bezier(0.2, 0.7, 0.2, 1) forwards; }

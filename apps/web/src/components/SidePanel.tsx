@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CompositionEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type TouchEvent as RTouchEvent, type WheelEvent } from "react";
+import { useEffect, useRef, useState, type CompositionEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as RPointerEvent, type TouchEvent as RTouchEvent, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { Gbot } from "@gbot/characters";
@@ -133,6 +133,13 @@ function ComputerView({ bot, open, control, onClose }: {
   const [error, setError] = useState("");
   const [holding, setHolding] = useState(false);
   const area = useRef<HTMLDivElement>(null);
+  // Zero-latency custom pointer updated straight on the DOM (no React re-render per move).
+  const pointerEl = useRef<HTMLDivElement>(null);
+  const [pointerIn, setPointerIn] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  const [pulses, setPulses] = useState<Array<{ id: number; x: number; y: number; kind: "click" | "dblclick" | "rightclick" }>>([]);
+  const pulseSeq = useRef(0);
+  const pulseTimers = useRef<number[]>([]);
   // Mobile keyboards only open for an editable element, so a transparent
   // textarea sits over the screen and collects real keystrokes and IME.
   const keyboard = useRef<HTMLTextAreaElement>(null);
@@ -140,6 +147,20 @@ function ComputerView({ bot, open, control, onClose }: {
   // The same live stream in every browser and the desktop app (lib/screen.ts).
   const live = open && status?.state === "on";
   const { canvas, ready } = useLiveScreen(bot.id, live);
+
+  useEffect(() => {
+    if (!holding || !open) {
+      setPointerIn(false);
+      setPressed(false);
+      setPulses([]);
+      for (const t of pulseTimers.current) window.clearTimeout(t);
+      pulseTimers.current = [];
+    }
+  }, [holding, open]);
+  useEffect(() => () => {
+    for (const t of pulseTimers.current) window.clearTimeout(t);
+    pulseTimers.current = [];
+  }, []);
 
   async function take() {
     setError("");
@@ -302,12 +323,36 @@ function ComputerView({ bot, open, control, onClose }: {
     queueScroll(dy * 1.6, p.x, p.y);
     e.preventDefault();
   };
-  const click = (type: string) => (e: MouseEvent) => {
+  const movePointer = (e: RPointerEvent<HTMLDivElement>) => {
+    if (!holding || e.pointerType === "touch") return;
+    const el = area.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    if (pointerEl.current) pointerEl.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    if (!pointerIn) setPointerIn(true);
+  };
+  const spawnPulse = (clientX: number, clientY: number, kind: "click" | "dblclick" | "rightclick") => {
+    const el = area.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const id = ++pulseSeq.current;
+    const x = clientX - r.left;
+    const y = clientY - r.top;
+    setPulses((prev) => [...prev.slice(-4), { id, x, y, kind }]);
+    const t = window.setTimeout(() => {
+      setPulses((prev) => prev.filter((p) => p.id !== id));
+    }, 640);
+    pulseTimers.current.push(t);
+  };
+  const click = (type: "click" | "dblclick" | "rightclick") => (e: MouseEvent) => {
     if (!holding) return;
     if (dragged.current) { dragged.current = false; return; }
     keyboard.current?.focus({ preventScroll: true });
     flush();
     flushScroll();
+    spawnPulse(e.clientX, e.clientY, type);
     send({ type, ...pos(e) });
   };
 
@@ -338,6 +383,12 @@ function ComputerView({ bot, open, control, onClose }: {
               onClick={click("click")}
               onDoubleClick={click("dblclick")}
               onContextMenu={(e) => { e.preventDefault(); if (holding) click("rightclick")(e); }}
+              onPointerEnter={movePointer}
+              onPointerMove={movePointer}
+              onPointerDown={(e) => { movePointer(e); if (holding && e.pointerType !== "touch") setPressed(true); }}
+              onPointerUp={() => setPressed(false)}
+              onPointerCancel={() => setPressed(false)}
+              onPointerLeave={() => { setPointerIn(false); setPressed(false); }}
               onTouchStart={onTouchStart}
               onTouchMove={onTouchMove}
               onWheel={(e) => {
@@ -347,7 +398,7 @@ function ComputerView({ bot, open, control, onClose }: {
                 queueScroll(e.deltaY, p.x, p.y);
               }}
               initial={{ scale: 0.98 }} animate={{ scale: 1 }} transition={spring}
-              className={`relative touch-none w-[min(100%,1280px,calc((100dvh-88px)*1.6))] aspect-[16/10] rounded-2xl overflow-hidden ring-1 ring-white/10 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.7)] outline-none bg-black ${holding ? "cursor-default" : "cursor-pointer"}`}
+              className={`relative touch-none w-[min(100%,1280px,calc((100dvh-88px)*1.6))] aspect-[16/10] rounded-2xl overflow-hidden shadow-[0_24px_80px_-16px_rgba(0,0,0,0.7)] outline-none bg-black transition-shadow duration-200 ${holding ? `ring-1 ring-live/50 ${pointerIn ? "cursor-none" : "cursor-default"}` : "ring-1 ring-white/10 cursor-default"}`}
               aria-label={holding ? `${bot.name}'s screen. Click and type to control it.` : `${bot.name}'s screen. Take control to click and type.`}
             >
               <textarea
@@ -361,9 +412,43 @@ function ComputerView({ bot, open, control, onClose }: {
                 autoComplete="off"
                 spellCheck={false}
                 aria-label={`Type into ${bot.name}'s computer`}
-                className={`absolute inset-0 size-full resize-none border-0 bg-transparent p-0 text-transparent caret-transparent opacity-0 outline-none text-[16px] ${holding ? "cursor-crosshair" : "pointer-events-none"}`}
+                className={`absolute inset-0 size-full resize-none border-0 bg-transparent p-0 text-transparent caret-transparent opacity-0 outline-none text-[16px] ${holding ? (pointerIn ? "cursor-none" : "cursor-default") : "pointer-events-none"}`}
               />
               {live && <canvas ref={canvas} aria-hidden className={`absolute inset-0 size-full object-contain select-none pointer-events-none transition-opacity duration-200 ${ready ? "opacity-100" : "opacity-0"}`} />}
+              {holding && pulses.map((p) => (
+                <span key={p.id} aria-hidden className="pointer-events-none absolute left-0 top-0" style={{ transform: `translate3d(${p.x}px, ${p.y}px, 0)` }}>
+                  <span className={`absolute left-0 top-0 size-5 rounded-full ptr-fill ${p.kind === "rightclick" ? "bg-white/25" : "bg-live/30"}`} />
+                  <span className={`absolute left-0 top-0 size-5 rounded-full border-2 ptr-ripple ${p.kind === "rightclick" ? "border-white/85" : "border-live"}`} />
+                  {p.kind === "dblclick" && (
+                    <span className="absolute left-0 top-0 size-5 rounded-full border-[1.5px] border-live/85 ptr-ripple-late" />
+                  )}
+                </span>
+              ))}
+              {holding && (
+                <div
+                  ref={pointerEl}
+                  aria-hidden
+                  className={`pointer-events-none absolute left-0 top-0 z-20 will-change-transform transition-opacity duration-100 ${pointerIn ? "opacity-100" : "opacity-0"}`}
+                >
+                  <div
+                    className={`relative origin-top-left transition-transform duration-100 ease-out ${pressed ? "scale-[0.86]" : "scale-100"}`}
+                  >
+                    <span
+                      className={`absolute -left-2.5 -top-2.5 size-5 rounded-full transition-opacity duration-150 ${pressed ? "opacity-90" : "opacity-45"}`}
+                      style={{ background: "radial-gradient(closest-side, rgba(139,92,246,0.55), transparent)" }}
+                    />
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" className="block -ml-[2px] -mt-[2px] drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                      <path
+                        d="M2 2L2 18.2L6.4 14.3L9.4 20.5L11.7 19.4L8.7 13.3L14.6 13.3Z"
+                        fill="#111110"
+                        stroke="#FFFFFF"
+                        strokeWidth="1.75"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
+                </div>
+              )}
               {!ready && <div className="absolute inset-0 grid place-items-center text-white/60 text-sm">
                   {status?.state === "starting" ? "Waking up…" : status?.state === "on" ? "Connecting to the screen…" : "Its computer is asleep"}
                 </div>}
