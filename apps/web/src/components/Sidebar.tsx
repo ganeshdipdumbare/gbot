@@ -141,8 +141,15 @@ export function Sidebar({ activeId, compact, onSelect, onHatch, onSettings, onSe
 
   return (
     <div className="h-full flex flex-col bg-chrome select-none">
-      <div className={compact ? "flex flex-col items-center gap-0.5 py-2 shrink-0" : "flex items-center gap-1 h-11 pl-5 pr-[15px] shrink-0"}>
-        {!compact && <span className="text-[16px] font-semibold tracking-[-0.2px] flex-1">gbot</span>}
+      <div className={compact ? "flex flex-col items-center gap-1 py-2 shrink-0" : "flex items-center gap-2 h-12 pl-4 pr-[15px] shrink-0"}>
+        {compact ? (
+          <img src="/favicon.svg" alt="gbot" className="size-7 rounded-[7px] shrink-0 mb-0.5" />
+        ) : (
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <img src="/favicon.svg" alt="" className="size-[26px] rounded-[7px] shrink-0" />
+            <span className="text-[16px] font-semibold tracking-[-0.2px] truncate">gbot</span>
+          </div>
+        )}
         {compact && <IconButton label="Search" onClick={onSearch} className="size-7!"><Icon.search /></IconButton>}
         <IconButton label="New group" onClick={onNewGroup} className="size-7!"><Icon.users /></IconButton>
         <IconButton label="New bot" onClick={onHatch} className="size-7!"><Icon.plus /></IconButton>

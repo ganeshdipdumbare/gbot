@@ -10,10 +10,33 @@
 <body>
   <main>
     <svg class="bot" viewBox="0 0 120 120" aria-hidden="true">
-      <circle cx="37" cy="55" r="20" fill="#2EC78E" />
-      <rect x="64" y="34" width="36" height="36" rx="12" fill="#FF6A4D" />
-      <circle cx="60" cy="33" r="14.5" fill="#8B5CF6" />
-      <path d="M 33 95 V 66 C 33 49 45 38 60 38 C 75 38 87 49 87 66 V 95 C 87 98 84.8 100 81.8 100 H 38.2 C 35.2 100 33 98 33 95 Z" fill="#F7F7F4" />
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#202024"/>
+          <stop offset="100%" stop-color="#111113"/>
+        </linearGradient>
+        <linearGradient id="mint" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#4ADEA8"/>
+          <stop offset="100%" stop-color="#1FA876"/>
+        </linearGradient>
+        <linearGradient id="coral" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#FF8368"/>
+          <stop offset="100%" stop-color="#EB5336"/>
+        </linearGradient>
+        <linearGradient id="grape" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#9F7AEA"/>
+          <stop offset="100%" stop-color="#7C3AED"/>
+        </linearGradient>
+        <linearGradient id="arch" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#FFFFFF"/>
+          <stop offset="100%" stop-color="#E6E5E0"/>
+        </linearGradient>
+      </defs>
+      <rect width="120" height="120" rx="28" fill="url(#bg)" />
+      <circle cx="37" cy="55" r="20" fill="url(#mint)" />
+      <rect x="64" y="34" width="36" height="36" rx="12" fill="url(#coral)" />
+      <circle cx="60" cy="33" r="14.5" fill="url(#grape)" />
+      <path d="M 33 95 V 66 C 33 49 45 38 60 38 C 75 38 87 49 87 66 V 95 C 87 98 84.8 100 81.8 100 H 38.2 C 35.2 100 33 98 33 95 Z" fill="url(#arch)" />
       <g class="eyes">
         <rect x="47.2" y="59.4" width="7.6" height="15.2" rx="3.8" fill="#16131C" />
         <rect x="65.2" y="59.4" width="7.6" height="15.2" rx="3.8" fill="#16131C" />

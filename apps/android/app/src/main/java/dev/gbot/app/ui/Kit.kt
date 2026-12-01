@@ -274,11 +274,9 @@ fun TopBar(title: String, onBack: (() -> Unit)?, subtitle: String? = null, lead:
 }
 
 /**
- * The gbot mark, like the app icon: a white bot head touching the base of a
- * dark tile. The tile is a lit object rather than a flat sticker — a sheen
- * along its top edge, the head rounded by the same light the bots use, and
- * a soft contact shadow on light paper, where a flat black square otherwise
- * sits on the page like a hole. Tap it and it hops; at rest it sits still.
+ * The gbot Crew Mark, matching the app icon: an obsidian tile holding the
+ * white arch main bot with solid pill eyes and colorful teammates (mint,
+ * coral, grape) peeking behind. Tap it and it hops; at rest it sits still.
  */
 @Composable
 fun GbotLogo(size: Int = 30, onClick: (() -> Unit)? = null) {
@@ -304,52 +302,78 @@ fun GbotLogo(size: Int = 30, onClick: (() -> Unit)? = null) {
             },
         ) {
             Canvas(Modifier.matchParentSize()) {
-                val unit = this.size.minDimension / 108f
+                val unit = this.size.minDimension / 120f
                 withTransform({ scale(unit, unit, Offset.Zero) }) {
-                    val r = CornerRadius(32f)
+                    val r = CornerRadius(28f)
                     val tile = Path().apply {
-                        addRoundRect(RoundRect(Rect(0f, 0f, 108f, 108f), r))
+                        addRoundRect(RoundRect(Rect(0f, 0f, 120f, 120f), r))
                     }
-                    // Light paper: the mark casts, so it sits on the page.
-                    if (!g.dark) withTransform({ scale(0.94f, 0.3f, Offset(54f, 108f)) }) {
+                    // Light paper: soft contact shadow so the tile sits on the page.
+                    if (!g.dark) withTransform({ scale(0.94f, 0.28f, Offset(60f, 120f)) }) {
                         drawCircle(
                             Brush.radialGradient(
                                 0f to Color.Black.copy(alpha = 0.22f), 0.6f to Color.Black.copy(alpha = 0.08f),
-                                1f to Color.Transparent, center = Offset(54f, 110f), radius = 56f,
+                                1f to Color.Transparent, center = Offset(60f, 122f), radius = 60f,
                             ),
-                            56f, Offset(54f, 110f),
+                            60f, Offset(60f, 122f),
                         )
                     }
                     drawPath(
                         tile,
                         Brush.verticalGradient(
-                            0f to Color(if (g.dark) 0xFF2A2A2A else 0xFF303030),
-                            0.55f to Color(0xFF191919),
-                            1f to Color(if (g.dark) 0xFF0E0E0E else 0xFF0D0D0D),
-                            startY = 0f, endY = 108f,
+                            0f to Color(0xFF202024),
+                            1f to Color(0xFF111113),
+                            startY = 0f, endY = 120f,
                         ),
                     )
                     clipPath(tile) {
-                        // The key light catching the tile's top bevel.
-                        drawPath(tile, Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = 0.22f), 1f to Color.Transparent,
-                            startY = 0f, endY = 42f,
-                        ), style = Stroke(4.5f))
-                        // The head, lit from the upper left like the bots.
+                        // Back-left teammate: mint circle
                         drawCircle(
-                            Brush.radialGradient(
-                                0f to Color.White,
-                                0.55f to Color(0xFFF4F3F0),
-                                1f to Color(0xFFD9D6CE),
-                                center = Offset(40f, 52f), radius = 72f,
-                            ),
-                            38f, Offset(54f, 70f),
+                            Brush.verticalGradient(listOf(Color(0xFF4ADEA8), Color(0xFF1FA876)), startY = 35f, endY = 75f),
+                            radius = 20f, center = Offset(37f, 55f),
                         )
+                        // Back-right teammate: coral rounded square
+                        drawRoundRect(
+                            Brush.verticalGradient(listOf(Color(0xFFFF8368), Color(0xFFEB5336)), startY = 34f, endY = 70f),
+                            topLeft = Offset(64f, 34f), size = Size(36f, 36f), cornerRadius = CornerRadius(12f),
+                        )
+                        // Top-center teammate: grape circle
+                        drawCircle(
+                            Brush.verticalGradient(listOf(Color(0xFF9F7AEA), Color(0xFF7C3AED)), startY = 18.5f, endY = 47.5f),
+                            radius = 14.5f, center = Offset(60f, 33f),
+                        )
+                        // Subtle drop shadow behind hero arch
+                        val archShadow = Path().apply {
+                            moveTo(33f, 99f); lineTo(33f, 69f)
+                            cubicTo(33f, 52f, 45f, 41f, 60f, 41f)
+                            cubicTo(75f, 41f, 87f, 52f, 87f, 69f)
+                            lineTo(87f, 99f)
+                            cubicTo(87f, 101.5f, 85f, 103f, 82.5f, 103f)
+                            lineTo(37.5f, 103f)
+                            cubicTo(35f, 103f, 33f, 101.5f, 33f, 99f)
+                            close()
+                        }
+                        drawPath(archShadow, Color.Black.copy(alpha = 0.32f))
+                        // Foreground hero: white arch
+                        val arch = Path().apply {
+                            moveTo(33f, 95f); lineTo(33f, 66f)
+                            cubicTo(33f, 49f, 45f, 38f, 60f, 38f)
+                            cubicTo(75f, 38f, 87f, 49f, 87f, 66f)
+                            lineTo(87f, 95f)
+                            cubicTo(87f, 98f, 84.8f, 100f, 81.8f, 100f)
+                            lineTo(38.2f, 100f)
+                            cubicTo(35.2f, 100f, 33f, 98f, 33f, 95f)
+                            close()
+                        }
+                        drawPath(
+                            arch,
+                            Brush.verticalGradient(listOf(Color.White, Color(0xFFE6E5E0)), startY = 38f, endY = 100f),
+                        )
+                        // Pill eyes matching gbot character rig
+                        drawRoundRect(Color(0xFF16131C), Offset(47.2f, 59.4f), Size(7.6f, 15.2f), CornerRadius(3.8f))
+                        drawRoundRect(Color(0xFF16131C), Offset(65.2f, 59.4f), Size(7.6f, 15.2f), CornerRadius(3.8f))
                     }
-                    drawRoundRect(Color(0xFF141414), Offset(40f, 55.5f), Size(9f, 21f), CornerRadius(4.5f))
-                    drawRoundRect(Color(0xFF141414), Offset(59f, 55.5f), Size(9f, 21f), CornerRadius(4.5f))
-                    // On a dark page the tile would melt into the chrome.
-                    if (g.dark) drawPath(tile, Color.White.copy(alpha = 0.10f), style = Stroke(2f))
+                    drawPath(tile, Color.White.copy(alpha = 0.11f), style = Stroke(1.8f))
                 }
             }
         }
