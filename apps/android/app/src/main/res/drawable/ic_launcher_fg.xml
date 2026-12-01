@@ -1,17 +1,58 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The white head touches the base, so no base shows below it. -->
+<!-- The Crew Mark: the white arch main bot leading colorful teammates behind. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,32a38,38 0 1,1 0,76a38,38 0 1,1 0,-76Z" />
-    <path
-        android:fillColor="#141414"
-        android:pathData="M40,60A4.5,4.5 0 0,1 49,60V72A4.5,4.5 0 0,1 40,72Z" />
-    <path
-        android:fillColor="#141414"
-        android:pathData="M59,60A4.5,4.5 0 0,1 68,60V72A4.5,4.5 0 0,1 59,72Z" />
+    <group
+        android:translateX="10.8"
+        android:translateY="9.6"
+        android:scaleX="0.72"
+        android:scaleY="0.72">
+        <!-- Back-left teammate: mint circle -->
+        <path android:pathData="M37,35a20,20 0 1,1 0,40a20,20 0 1,1 0,-40Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="37" android:startY="35" android:endX="37" android:endY="75" android:type="linear">
+                    <item android:offset="0" android:color="#FF4ADEA8" />
+                    <item android:offset="1" android:color="#FF1FA876" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Back-right teammate: coral rounded square -->
+        <path android:pathData="M76,34h12a12,12 0 0,1 12,12v12a12,12 0 0,1 -12,12h-12a12,12 0 0,1 -12,-12v-12a12,12 0 0,1 12,-12Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="82" android:startY="34" android:endX="82" android:endY="70" android:type="linear">
+                    <item android:offset="0" android:color="#FFFF8368" />
+                    <item android:offset="1" android:color="#FFEB5336" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Top-center teammate: grape circle -->
+        <path android:pathData="M60,18.5a14.5,14.5 0 1,1 0,29a14.5,14.5 0 1,1 0,-29Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="60" android:startY="18.5" android:endX="60" android:endY="47.5" android:type="linear">
+                    <item android:offset="0" android:color="#FF9F7AEA" />
+                    <item android:offset="1" android:color="#FF7C3AED" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Subtle shadow behind hero arch -->
+        <path
+            android:fillColor="#52000000"
+            android:pathData="M33,99V69C33,52 45,41 60,41C75,41 87,52 87,69V99C87,101.5 85,103 82.5,103H37.5C35,103 33,101.5 33,99Z" />
+        <!-- Foreground hero: white arch -->
+        <path android:pathData="M33,95V66C33,49 45,38 60,38C75,38 87,49 87,66V95C87,98 84.8,100 81.8,100H38.2C35.2,100 33,98 33,95Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="60" android:startY="38" android:endX="60" android:endY="100" android:type="linear">
+                    <item android:offset="0" android:color="#FFFFFFFF" />
+                    <item android:offset="1" android:color="#FFE6E5E0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <!-- Pill eyes matching gbot character rig -->
+        <path android:fillColor="#FF16131C" android:pathData="M51,59.4A3.8,3.8 0 0,1 54.8,63.2V70.8A3.8,3.8 0 0,1 47.2,70.8V63.2A3.8,3.8 0 0,1 51,59.4Z" />
+        <path android:fillColor="#FF16131C" android:pathData="M69,59.4A3.8,3.8 0 0,1 72.8,63.2V70.8A3.8,3.8 0 0,1 65.2,70.8V63.2A3.8,3.8 0 0,1 69,59.4Z" />
+    </group>
 </vector>

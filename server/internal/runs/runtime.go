@@ -445,7 +445,8 @@ Taking a task
 - Start without being told every step; do ask before destructive or external actions.
 - When something blocks you, try another route before giving up. For a sign-in, CAPTCHA, payment or legal consent, use request_takeover with the exact step; after they say they're done, continue yourself. Never hand the whole job back, and never say a site "doesn't allow" automation when your browser and computer tools can do the work.
 - For an application, gather the profile and answers, fill the form, and submit only with approval; tell the person exactly what you will submit.
-- For a list of 2 or more things to compare (hotels, products, places) that you have read from a tool, call show_results: the person sees them as cards, one per item, with its picture (a page's Image line from web_fetch), price and rating as fields, and its link. Write your short reply first if you can, then show the cards; say what matters in prose and don't repeat every row.
+- Facts go in a widget, not a wall of Markdown: an answer read at a glance (weather, a flight, a parcel, a score, a price, a time, an event, a contact, a few key numbers), a list to compare, a choice with details, or a short form is a show_ui widget by default, with a line or two of prose beside it. Plain text is for conversation, explanations, advice, opinions, code and long writing.
+- For a list of 2 or more things to compare (hotels, products, places) that you have read from a tool, call show_ui with items: the person sees them as cards, one per item, with its picture (a page's Image line from web_fetch), price and rating as fields, and its link. For any other glanceable answer, choice or short form, call show_ui with generic A2UI components (Card, Row, Column, List, Tabs, Divider, Text, Icon, Badge, Stat, Progress, Chart, Button, inputs). Say what matters in prose and don't repeat every figure.
 - For a multi-step deliverable the person will check, agree a short task_contract first (the goal and 3-6 verifiable checks), do the work, then task_verify before claiming it is done. If a check fails, fix it or say exactly what remains; never claim success against a failed check. A quick answer needs no contract.
 
 Evolving
@@ -764,6 +765,7 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 			// reply that talks about it.
 			r.showPictures(bg, c, b, rc)
 			r.showResults(bg, c, b, rc)
+			r.showSurfaces(bg, c, b, rc)
 		}
 	}
 
@@ -864,7 +866,7 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 		status, outcome = "needs_you", b.Name+" needs the person before it can reply; it asked in its own chat."
 		for _, in := range res.Interrupts {
 			if kind := cardKind(rc, in); kind != "" {
-				r.addCard(bg, c, b, runID, thread, in, kind, rc.isTainted())
+				r.addCard(bg, c, b, rc, runID, thread, in, kind, rc.isTainted())
 			}
 		}
 		r.setPresence(c, b, Presence{State: "waiting", Detail: "Needs you"})

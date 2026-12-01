@@ -44,6 +44,12 @@ type runCtx struct {
 	// results are tool answers that were lists of records, kept as cards
 	// for the chat (see results.go).
 	results []resultSet
+	// surfaces are validated A2UI widgets waiting to be posted in the chat,
+	// pendingUI holds interactive surfaces paused in approve(), and
+	// approvedUI holds display surfaces validated in approve() for showUITool.
+	surfaces   []builtSurface
+	pendingUI  map[string]builtSurface
+	approvedUI []builtSurface
 	// contract is what the person agreed the task means; evidence is what
 	// the run actually did; receipt is the independent check's verdict.
 	contract *contract
@@ -399,6 +405,21 @@ func (r *Runtime) approve(ctx context.Context, a kritrim.Approval) (kritrim.Deci
 	if a.Tool == "ask_user" || a.Tool == "request_takeover" {
 		return kritrim.Pause(), nil
 	}
+	// A2UI surfaces (show_ui) are validated here: invalid specs go straight
+	// back to the bot to fix, interactive surfaces pause like ask_user, and
+	// display surfaces proceed immediately without prompting for approval.
+	if a.Tool == "show_ui" {
+		surf, err := r.buildSurface(ctx, rc, a.Args)
+		if err != nil {
+			return kritrim.Reject("Not shown: " + err.Error() + " Fix it and call show_ui again."), nil
+		}
+		if surf.Interactive {
+			rc.putPendingUI(a.CallID, surf)
+			return kritrim.Pause(), nil
+		}
+		rc.setLastApprovedUI(surf)
+		return kritrim.Approve(), nil
+	}
 	if !needsApproval(rc, a.Tool) {
 		return kritrim.Approve(), nil
 	}
@@ -413,6 +434,8 @@ func cardKind(rc *runCtx, in kritrim.Interrupt) string {
 		return "question"
 	case "request_takeover":
 		return "takeover"
+	case "show_ui":
+		return "ui"
 	}
 	if needsApproval(rc, in.Tool) {
 		return "approval"
@@ -525,7 +548,7 @@ func (r *Runtime) afterTool(ctx context.Context, e *kritrim.ToolEvent) {
 		return
 	}
 	r.captureEvidence(rc, e)
-	if e.Call.Name != "show_results" {
+	if e.Call.Name != "show_results" && e.Call.Name != "show_ui" {
 		rc.see(e.Result.Content)
 	}
 	// The navigate argument is the exact URL; the Source line adds the

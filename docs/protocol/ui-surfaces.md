@@ -1,10 +1,11 @@
-# UI surfaces (`show_ui`, phone mode)
+# UI surfaces (`show_ui`, everywhere)
 
-In phone mode the bot can draw a small screen in the chat with `show_ui`, built
-from [A2UI](https://a2ui.org) parts and drawn natively by Google's A2UI Jetpack
-Compose renderer (`androidx.a2ui.compose`, protocol v0.9). It replaces
-`show_results` on the phone. The server still has `show_results`, and its
-`results` rows are drawn the same way.
+Across server mode (web, macOS, Android) and phone-only mode, a bot can draw a
+generic native widget in the chat with `show_ui`, built from
+[A2UI](https://a2ui.org) v0.9 parts. Android draws it with Google's A2UI Jetpack
+Compose renderer (`androidx.a2ui.compose`); web and macOS draw the same spec
+with `apps/web/src/components/Surface.tsx`. Legacy `results` rows are converted
+and drawn through the same generic A2UI renderer on every client.
 
 `show_ui` takes a `title` and one of:
 

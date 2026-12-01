@@ -20,7 +20,7 @@ import (
 // Only the person a card belongs to can answer it: the owner of their
 // private chat with the bot, or the creator of a group.
 
-func (r *Runtime) addCard(ctx context.Context, c convo, b *store.Bot, runID, thread string, in kritrim.Interrupt, kind string, tainted bool) {
+func (r *Runtime) addCard(ctx context.Context, c convo, b *store.Bot, rc *runCtx, runID, thread string, in kritrim.Interrupt, kind string, tainted bool) {
 	data := map[string]any{"kind": kind, "interruptId": in.ID, "status": "pending", "botId": b.ID, "tool": in.Tool}
 	// A run that read outside text stays tainted across the pause: the card
 	// records it, and the resume job carries it (see Answer).
@@ -44,6 +44,18 @@ func (r *Runtime) addCard(ctx context.Context, c convo, b *store.Bot, runID, thr
 		}
 	case "takeover":
 		msg = plainText(in.Args["reason"])
+	case "ui":
+		var surf builtSurface
+		var ok bool
+		if rc != nil {
+			surf, ok = rc.takePendingUI(in.CallID)
+		}
+		if !ok {
+			surf, _ = r.buildSurface(ctx, rc, in.Args)
+		}
+		msg = surf.Title
+		data["title"] = surf.Title
+		data["surface"] = surf.Spec
 	}
 	m := &store.Message{BotID: b.ID, GroupID: c.GroupID, ChatUser: c.User, Role: "card", Content: msg, Data: data, RunID: &runID}
 	if err := r.store.AddMessage(ctx, m, nil); err != nil {
@@ -162,6 +174,14 @@ func (r *Runtime) Answer(ctx context.Context, caller *store.User, card *store.Me
 		typ, status = "reject", "denied"
 	case kind == "question" && decision == "answer" && text != "":
 		typ, message, status = "respond", text, "answered"
+	case kind == "ui" && decision == "answer":
+		typ = "respond"
+		if strings.TrimSpace(text) == "" {
+			status = "skipped"
+		} else {
+			status = "answered"
+		}
+		message = surfaceAnswerLine(text)
 	case kind == "takeover" && decision == "answer":
 		if text == "" {
 			text = "I'm done. The computer is yours again."
@@ -240,7 +260,7 @@ func (r *Runtime) skipPending(ctx context.Context, c convo, pending []kritrim.In
 	}
 	out := map[string]kritrim.Decision{}
 	for _, in := range pending {
-		if in.Tool == "ask_user" || in.Tool == "request_takeover" {
+		if in.Tool == "ask_user" || in.Tool == "request_takeover" || in.Tool == "show_ui" {
 			out[in.ID] = kritrim.Respond("The person didn't answer that and wrote instead: " + prompt)
 		} else {
 			out[in.ID] = kritrim.Reject("Not approved. The person wrote instead: " + prompt)

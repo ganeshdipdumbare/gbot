@@ -51,7 +51,7 @@ func describeStep(call *kritrim.ToolCall, result string, connector func(prefix s
 	failed := strings.HasPrefix(strings.ToLower(result), "error") || strings.Contains(result, "isn't available") || strings.Contains(result, "blocked this tool")
 	st := step{OK: !failed}
 	switch call.Name {
-	case "ask_user", "request_takeover", "message_bot":
+	case "ask_user", "request_takeover", "message_bot", "show_ui":
 		return step{}, false
 	case "computer_shell":
 		st.Label, st.Detail = "Ran", short(str("command"), 60)
