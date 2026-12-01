@@ -133,8 +133,12 @@ function ComputerView({ bot, open, control, onClose }: {
   const [error, setError] = useState("");
   const [holding, setHolding] = useState(false);
   const area = useRef<HTMLDivElement>(null);
-  // Zero-latency custom pointer updated straight on the DOM (no React re-render per move).
+  const voxlFrame = useRef<HTMLIFrameElement>(null);
+  // Smooth gliding pointer matching the website's .pointer (15px live dot with white ring).
   const pointerEl = useRef<HTMLDivElement>(null);
+  const ptrTarget = useRef({ x: 0, y: 0 });
+  const ptrPos = useRef({ x: 0, y: 0, init: false });
+  const ptrRaf = useRef(0);
   const [pointerIn, setPointerIn] = useState(false);
   const [pressed, setPressed] = useState(false);
   const [pulses, setPulses] = useState<Array<{ id: number; x: number; y: number; kind: "click" | "dblclick" | "rightclick" }>>([]);
@@ -144,12 +148,46 @@ function ComputerView({ bot, open, control, onClose }: {
   // textarea sits over the screen and collects real keystrokes and IME.
   const keyboard = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
-  // The same live stream in every browser and the desktop app (lib/screen.ts).
+  // Prefer voxl (60 FPS H.264 WebCodecs + native X11 cursor, drag, clipboard, files)
+  // when available on a secure context; fall back to the MJPEG canvas otherwise.
   const live = open && status?.state === "on";
-  const { canvas, ready } = useLiveScreen(bot.id, live);
+  const [voxl, setVoxl] = useState<"checking" | "on" | "off">("checking");
+  useEffect(() => {
+    if (!live) { setVoxl("checking"); return; }
+    const canWebCodecs = typeof window !== "undefined" && window.isSecureContext && typeof VideoDecoder === "function" && typeof OffscreenCanvas === "function";
+    if (!canWebCodecs) { setVoxl("off"); return; }
+    let cancelled = false;
+    const ac = new AbortController();
+    setVoxl("checking");
+    (async () => {
+      for (let i = 0; i < 3 && !cancelled; i++) {
+        try {
+          const r = await fetch(`${api.voxlUrl(bot.id)}healthz`, { credentials: "same-origin", signal: ac.signal, cache: "no-store" });
+          if (r.ok) { if (!cancelled) setVoxl("on"); return; }
+        } catch { /* retry or fall back */ }
+        if (i < 2) await new Promise((res) => setTimeout(res, 350));
+      }
+      if (!cancelled) setVoxl("off");
+    })();
+    return () => { cancelled = true; ac.abort(); };
+  }, [bot.id, live]);
+  const useVoxl = live && voxl === "on";
+  // The same live stream in every browser and the desktop app (lib/screen.ts).
+  const { canvas, ready } = useLiveScreen(bot.id, live && voxl === "off");
+
+  useEffect(() => {
+    if (!useVoxl || !holding) return;
+    const onWinKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && e.shiftKey) { e.preventDefault(); void release(); }
+    };
+    window.addEventListener("keydown", onWinKey);
+    return () => window.removeEventListener("keydown", onWinKey);
+  }, [useVoxl, holding]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!holding || !open) {
+      if (ptrRaf.current) { cancelAnimationFrame(ptrRaf.current); ptrRaf.current = 0; }
+      ptrPos.current.init = false;
       setPointerIn(false);
       setPressed(false);
       setPulses([]);
@@ -158,6 +196,7 @@ function ComputerView({ bot, open, control, onClose }: {
     }
   }, [holding, open]);
   useEffect(() => () => {
+    if (ptrRaf.current) { cancelAnimationFrame(ptrRaf.current); ptrRaf.current = 0; }
     for (const t of pulseTimers.current) window.clearTimeout(t);
     pulseTimers.current = [];
   }, []);
@@ -166,11 +205,11 @@ function ComputerView({ bot, open, control, onClose }: {
     setError("");
     // Focus inside the tap so iOS opens the keyboard, then again after the
     // server confirms control (the first focus may happen while watching).
-    keyboard.current?.focus({ preventScroll: true });
+    if (!useVoxl) keyboard.current?.focus({ preventScroll: true });
     try {
       update(await api.computerAction(bot.id, "control", { user: true }));
       setHolding(true);
-      setTimeout(() => keyboard.current?.focus({ preventScroll: true }), 60);
+      setTimeout(() => (useVoxl ? voxlFrame.current : keyboard.current)?.focus({ preventScroll: true }), 60);
     } catch (e) { setError(e instanceof Error ? e.message : "Couldn't take control"); }
   }
 
@@ -328,9 +367,30 @@ function ComputerView({ bot, open, control, onClose }: {
     const el = area.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const x = e.clientX - r.left;
-    const y = e.clientY - r.top;
-    if (pointerEl.current) pointerEl.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    const tx = e.clientX - r.left;
+    const ty = e.clientY - r.top;
+    ptrTarget.current.x = tx;
+    ptrTarget.current.y = ty;
+    if (!ptrPos.current.init) {
+      ptrPos.current = { x: tx, y: ty, init: true };
+      if (pointerEl.current) pointerEl.current.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+    } else if (!ptrRaf.current) {
+      const step = () => {
+        const p = ptrPos.current, t = ptrTarget.current;
+        const dx = t.x - p.x, dy = t.y - p.y;
+        if (Math.hypot(dx, dy) < 0.35) {
+          p.x = t.x; p.y = t.y;
+          if (pointerEl.current) pointerEl.current.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
+          ptrRaf.current = 0;
+          return;
+        }
+        p.x += dx * 0.34;
+        p.y += dy * 0.34;
+        if (pointerEl.current) pointerEl.current.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
+        ptrRaf.current = requestAnimationFrame(step);
+      };
+      ptrRaf.current = requestAnimationFrame(step);
+    }
     if (!pointerIn) setPointerIn(true);
   };
   const spawnPulse = (clientX: number, clientY: number, kind: "click" | "dblclick" | "rightclick") => {
@@ -380,81 +440,84 @@ function ComputerView({ bot, open, control, onClose }: {
           <div className="flex-1 grid place-items-center p-4 min-h-0">
             <motion.div
               ref={area}
-              onClick={click("click")}
-              onDoubleClick={click("dblclick")}
-              onContextMenu={(e) => { e.preventDefault(); if (holding) click("rightclick")(e); }}
-              onPointerEnter={movePointer}
-              onPointerMove={movePointer}
-              onPointerDown={(e) => { movePointer(e); if (holding && e.pointerType !== "touch") setPressed(true); }}
-              onPointerUp={() => setPressed(false)}
-              onPointerCancel={() => setPressed(false)}
-              onPointerLeave={() => { setPointerIn(false); setPressed(false); }}
-              onTouchStart={onTouchStart}
-              onTouchMove={onTouchMove}
-              onWheel={(e) => {
+              onClick={useVoxl ? undefined : click("click")}
+              onDoubleClick={useVoxl ? undefined : click("dblclick")}
+              onContextMenu={useVoxl ? undefined : (e) => { e.preventDefault(); if (holding) click("rightclick")(e); }}
+              onPointerEnter={useVoxl ? undefined : movePointer}
+              onPointerMove={useVoxl ? undefined : movePointer}
+              onPointerDown={useVoxl ? undefined : (e) => { movePointer(e); if (holding && e.pointerType !== "touch") setPressed(true); }}
+              onPointerUp={useVoxl ? undefined : () => setPressed(false)}
+              onPointerCancel={useVoxl ? undefined : () => setPressed(false)}
+              onPointerLeave={() => {
+                if (ptrRaf.current) { cancelAnimationFrame(ptrRaf.current); ptrRaf.current = 0; }
+                ptrPos.current.init = false;
+                setPointerIn(false);
+                setPressed(false);
+              }}
+              onTouchStart={useVoxl ? undefined : onTouchStart}
+              onTouchMove={useVoxl ? undefined : onTouchMove}
+              onWheel={useVoxl ? undefined : (e) => {
                 if (!holding) return;
                 e.preventDefault();
                 const p = pos(e);
                 queueScroll(e.deltaY, p.x, p.y);
               }}
               initial={{ scale: 0.98 }} animate={{ scale: 1 }} transition={spring}
-              className={`relative touch-none w-[min(100%,1280px,calc((100dvh-88px)*1.6))] aspect-[16/10] rounded-2xl overflow-hidden shadow-[0_24px_80px_-16px_rgba(0,0,0,0.7)] outline-none bg-black transition-shadow duration-200 ${holding ? `ring-1 ring-live/50 ${pointerIn ? "cursor-none" : "cursor-default"}` : "ring-1 ring-white/10 cursor-default"}`}
+              className={`relative touch-none w-[min(100%,1280px,calc((100dvh-88px)*1.6))] aspect-[16/10] rounded-2xl overflow-hidden shadow-[0_24px_80px_-16px_rgba(0,0,0,0.7)] outline-none bg-black transition-shadow duration-200 ${holding ? `ring-1 ring-live/50 ${!useVoxl && pointerIn ? "cursor-none" : "cursor-default"}` : "ring-1 ring-white/10 cursor-default"}`}
               aria-label={holding ? `${bot.name}'s screen. Click and type to control it.` : `${bot.name}'s screen. Take control to click and type.`}
             >
-              <textarea
-                ref={keyboard}
-                onKeyDown={onKey}
-                onInput={onInput}
-                onCompositionStart={onCompositionStart}
-                onCompositionEnd={onCompositionEnd}
-                autoCapitalize="off"
-                autoCorrect="off"
-                autoComplete="off"
-                spellCheck={false}
-                aria-label={`Type into ${bot.name}'s computer`}
-                className={`absolute inset-0 size-full resize-none border-0 bg-transparent p-0 text-transparent caret-transparent opacity-0 outline-none text-[16px] ${holding ? (pointerIn ? "cursor-none" : "cursor-default") : "pointer-events-none"}`}
-              />
-              {live && <canvas ref={canvas} aria-hidden className={`absolute inset-0 size-full object-contain select-none pointer-events-none transition-opacity duration-200 ${ready ? "opacity-100" : "opacity-0"}`} />}
-              {holding && pulses.map((p) => (
-                <span key={p.id} aria-hidden className="pointer-events-none absolute left-0 top-0" style={{ transform: `translate3d(${p.x}px, ${p.y}px, 0)` }}>
-                  <span className={`absolute left-0 top-0 size-5 rounded-full ptr-fill ${p.kind === "rightclick" ? "bg-white/25" : "bg-live/30"}`} />
-                  <span className={`absolute left-0 top-0 size-5 rounded-full border-2 ptr-ripple ${p.kind === "rightclick" ? "border-white/85" : "border-live"}`} />
-                  {p.kind === "dblclick" && (
-                    <span className="absolute left-0 top-0 size-5 rounded-full border-[1.5px] border-live/85 ptr-ripple-late" />
-                  )}
-                </span>
-              ))}
-              {holding && (
-                <div
-                  ref={pointerEl}
-                  aria-hidden
-                  className={`pointer-events-none absolute left-0 top-0 z-20 will-change-transform transition-opacity duration-100 ${pointerIn ? "opacity-100" : "opacity-0"}`}
-                >
-                  <div
-                    className={`relative origin-top-left transition-transform duration-100 ease-out ${pressed ? "scale-[0.86]" : "scale-100"}`}
-                  >
-                    <span
-                      className={`absolute -left-2.5 -top-2.5 size-5 rounded-full transition-opacity duration-150 ${pressed ? "opacity-90" : "opacity-45"}`}
-                      style={{ background: "radial-gradient(closest-side, rgba(139,92,246,0.55), transparent)" }}
-                    />
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" className="block -ml-[2px] -mt-[2px] drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
-                      <path
-                        d="M2 2L2 18.2L6.4 14.3L9.4 20.5L11.7 19.4L8.7 13.3L14.6 13.3Z"
-                        fill="#111110"
-                        stroke="#FFFFFF"
-                        strokeWidth="1.75"
-                        strokeLinejoin="round"
+              {useVoxl ? (
+                <iframe
+                  ref={voxlFrame}
+                  src={api.voxlUrl(bot.id)}
+                  title={`${bot.name}'s computer`}
+                  allow="clipboard-read; clipboard-write; fullscreen"
+                  className={`absolute inset-0 size-full border-0 bg-black ${holding ? "" : "pointer-events-none"}`}
+                />
+              ) : (
+                <>
+                  <textarea
+                    ref={keyboard}
+                    onKeyDown={onKey}
+                    onInput={onInput}
+                    onCompositionStart={onCompositionStart}
+                    onCompositionEnd={onCompositionEnd}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label={`Type into ${bot.name}'s computer`}
+                    className={`absolute inset-0 size-full resize-none border-0 bg-transparent p-0 text-transparent caret-transparent opacity-0 outline-none text-[16px] ${holding ? (pointerIn ? "cursor-none" : "cursor-default") : "pointer-events-none"}`}
+                  />
+                  {live && voxl === "off" && <canvas ref={canvas} aria-hidden className={`absolute inset-0 size-full object-contain select-none pointer-events-none transition-opacity duration-200 ${ready ? "opacity-100" : "opacity-0"}`} />}
+                  {holding && pulses.map((p) => (
+                    <span key={p.id} aria-hidden className="pointer-events-none absolute left-0 top-0" style={{ transform: `translate3d(${p.x}px, ${p.y}px, 0)` }}>
+                      <span className={`absolute left-0 top-0 size-5 rounded-full ptr-fill ${p.kind === "rightclick" ? "bg-white/25" : "bg-live/30"}`} />
+                      <span className={`absolute left-0 top-0 size-5 rounded-full border-2 ptr-ripple ${p.kind === "rightclick" ? "border-white/85" : "border-live"}`} />
+                      {p.kind === "dblclick" && (
+                        <span className="absolute left-0 top-0 size-5 rounded-full border-[1.5px] border-live/85 ptr-ripple-late" />
+                      )}
+                    </span>
+                  ))}
+                  {holding && (
+                    <div
+                      ref={pointerEl}
+                      aria-hidden
+                      className={`pointer-events-none absolute left-0 top-0 z-20 will-change-transform transition-opacity duration-150 ${pointerIn ? "opacity-100" : "opacity-0"}`}
+                    >
+                      <div
+                        className={`-ml-[7.5px] -mt-[7.5px] size-[15px] rounded-full bg-live border-[2.5px] border-white shadow-[0_2px_8px_rgba(0,0,0,0.25)] transition-transform duration-[140ms] ease-[cubic-bezier(0.2,0.7,0.2,1)] ${pressed ? "scale-[0.8]" : "scale-100"}`}
                       />
-                    </svg>
-                  </div>
-                </div>
+                    </div>
+                  )}
+                  {(!ready || voxl === "checking") && <div className="absolute inset-0 grid place-items-center text-white/60 text-sm">
+                    {status?.state === "starting" ? "Waking up…" : status?.state === "on" ? "Connecting to the screen…" : "Its computer is asleep"}
+                  </div>}
+                </>
               )}
-              {!ready && <div className="absolute inset-0 grid place-items-center text-white/60 text-sm">
-                  {status?.state === "starting" ? "Waking up…" : status?.state === "on" ? "Connecting to the screen…" : "Its computer is asleep"}
-                </div>}
               {!holding && status?.state === "on" && (
-                <button type="button" onClick={(e) => { e.stopPropagation(); keyboard.current?.focus({ preventScroll: true }); take(); }}
-                  className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full bg-black/65 hover:bg-black/80 text-white text-[13px] px-3 py-1.5 whitespace-nowrap">
+                <button type="button" onClick={(e) => { e.stopPropagation(); if (!useVoxl) keyboard.current?.focus({ preventScroll: true }); take(); }}
+                  className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-full bg-black/65 hover:bg-black/80 text-white text-[13px] px-3 py-1.5 whitespace-nowrap cursor-pointer">
                   <Icon.control /> Take control
                 </button>
               )}

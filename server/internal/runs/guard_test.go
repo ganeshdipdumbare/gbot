@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -108,5 +109,28 @@ func TestPairedTools(t *testing.T) {
 	ok := []kritrim.Message{user, call("a"), result("a")}
 	if got := pairedTools(ok); len(got) != 3 {
 		t.Fatalf("valid prompt changed: %+v", got)
+	}
+}
+
+func TestBeforeModelDoesNotMutateToolsSlice(t *testing.T) {
+	r := &Runtime{}
+	rc := &runCtx{block: map[string]bool{"blocked_tool": true}, mcpPrefix: map[string]bool{}}
+	ctx := withRun(context.Background(), rc)
+
+	// Shared agent tool slice, as kritrim passes a.cfg.Tools on every step.
+	agentTools := []kritrim.Tool{
+		{Name: "blocked_tool"},
+		{Name: "browser_navigate"},
+		{Name: "browser_back"},
+	}
+
+	for step := 1; step <= 2; step++ {
+		ev := &kritrim.ModelEvent{Request: &kritrim.Request{Tools: agentTools}}
+		if err := r.beforeModel(ctx, ev); err != nil {
+			t.Fatalf("step %d: %v", step, err)
+		}
+		if len(ev.Request.Tools) != 2 || ev.Request.Tools[0].Name != "browser_navigate" || ev.Request.Tools[1].Name != "browser_back" {
+			t.Fatalf("step %d: got tools %+v", step, ev.Request.Tools)
+		}
 	}
 }

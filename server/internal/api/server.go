@@ -181,15 +181,24 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			// Signed machine callers (Slack events, webhook hooks) check their
-			// own signatures instead of the browser header.
+			// own signatures instead of the browser header. voxl's embedded web
+			// client sends same-origin file uploads without the X-GBot header.
 			machine := r.URL.Path == "/slack/events" || strings.HasPrefix(r.URL.Path, "/hooks/")
-			if !machine && (r.Header.Get("X-GBot") != "1" || !sameOrigin(r)) {
+			voxl := strings.Contains(r.URL.Path, "/computer/voxl/")
+			if voxl {
+				if !sameOrigin(r) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+					writeErr(w, http.StatusForbidden, "cross-site request blocked")
+					return
+				}
+			} else if !machine && (r.Header.Get("X-GBot") != "1" || !sameOrigin(r)) {
 				writeErr(w, http.StatusForbidden, "cross-site request blocked")
 				return
 			}
 			limit := int64(1 << 20)
 			if strings.HasPrefix(r.URL.Path, "/api/voice/") {
 				limit = 25 << 20
+			} else if voxl {
+				limit = 100 << 20
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}

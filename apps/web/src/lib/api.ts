@@ -105,6 +105,7 @@ export const api = {
     req<ComputerStatus>("POST", `${bot(id)}/computer/${action}`, body),
   screenUrl: (id: string) => `${bot(id)}/computer/screen?t=${Date.now()}`,
   streamUrl: (id: string) => `${bot(id)}/computer/stream?t=${Date.now()}`,
+  voxlUrl: (id: string) => `${bot(id)}/computer/voxl/`,
 
   sharing: (id: string) => req<Sharing>("GET", `${bot(id)}/sharing`),
   setVisibility: (id: string, visibility: Visibility) => req<Sharing>("PUT", `${bot(id)}/sharing`, { visibility }),

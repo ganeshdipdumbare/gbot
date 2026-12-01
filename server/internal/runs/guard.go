@@ -434,7 +434,11 @@ func (r *Runtime) beforeModel(ctx context.Context, e *kritrim.ModelEvent) error 
 	if rc == nil {
 		return nil
 	}
-	kept := e.Request.Tools[:0]
+	// Allocate a fresh slice: e.Request.Tools shares the agent's backing
+	// array, so filtering in place ([:0]) overwrites earlier slots while
+	// leaving trailing entries intact — producing duplicate tool names on
+	// the next step of the same run.
+	kept := make([]kritrim.Tool, 0, len(e.Request.Tools))
 	for _, t := range e.Request.Tools {
 		if prefix, ok := mcpTool(t.Name); ok && !rc.mcpPrefix[prefix] {
 			continue

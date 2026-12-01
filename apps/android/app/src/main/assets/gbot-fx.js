@@ -23,88 +23,70 @@
   if (window.__gbotFx) return;
   const LIVE = "#8b5cf6";
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let host = null, root = null, dot = null, halo = null, tag = null, ring = null, toast = null, scanner = null;
-  let trail = [], newHost = false;
+  let host = null, root = null, dot = null, tag = null, ring = null, toast = null, scanner = null;
+  let newHost = false;
   let idle = 0, ringTimer = 0, toastTimer = 0, scanTimer = 0, tagW = 80, ringOn = false;
-  const TRAIL = still ? 0 : 8;
 
   // Sizes are in screen units, not page units: --u is how many page pixels make one on-screen
   // pixel. On a phone a page is laid out wide and shrunk to fit (scale about 0.4), so a fixed
   // 15px dot would come out about 6 on screen and a 12px label unreadable.
-  // Look and feel follow the website's computer demo and the app's tokens (packages/ui-tokens):
-  // the same live purple, card surface, soft highlight, "Live"-style pill with a pulsing dot.
+  // Look and feel match the website's .pointer (site/styles.css) and the app's tokens:
+  // a crisp 15px live-purple dot with a 2.5px card border, clean shadow, --out glide,
+  // scale(.8) press, and soft --live-soft target highlight.
   const css = `
     :host { all: initial; position: fixed; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
       background: transparent; overflow: visible; z-index: 2147483647; pointer-events: none; contain: layout style; --u: 1;
-      --live: ${LIVE}; --live-soft: rgba(139, 92, 246, .12); --live-glow: rgba(139, 92, 246, .42); --live-flash: rgba(139, 92, 246, .26);
-      --live-line: rgba(139, 92, 246, .5); --card: #fff;
+      --live: ${LIVE}; --live-soft: rgba(139, 92, 246, .12); --live-flash: rgba(139, 92, 246, .22);
+      --live-line: rgba(139, 92, 246, .42); --card: #fff;
       --pop-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 12px 32px -8px rgba(0, 0, 0, .18);
       --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
-    @media (prefers-color-scheme: dark) { :host { --live-soft: rgba(139, 92, 246, .18); --live-glow: rgba(167, 139, 250, .5); --card: #222;
+    @media (prefers-color-scheme: dark) { :host { --live-soft: rgba(139, 92, 246, .2); --card: #222;
       --pop-shadow: 0 0 0 .5px rgba(255, 255, 255, .12), 0 16px 40px -8px rgba(0, 0, 0, .6); } }
     * { box-sizing: border-box; }
     .dot { position: fixed; left: 0; top: 0; width: calc(15px * var(--u)); height: calc(15px * var(--u));
       margin: calc(-7.5px * var(--u)) 0 0 calc(-7.5px * var(--u)); border-radius: 50%;
       background: var(--live); border: calc(2.5px * var(--u)) solid var(--card);
-      box-shadow: 0 calc(2px * var(--u)) calc(8px * var(--u)) rgba(0,0,0,.25), 0 0 0 calc(3px * var(--u)) var(--live-soft); opacity: 0;
-      transition: opacity .2s, scale .12s cubic-bezier(.2, .9, .3, 1.15), box-shadow .2s; will-change: transform; }
+      box-shadow: 0 calc(2px * var(--u)) calc(8px * var(--u)) rgba(0,0,0,.25); opacity: 0;
+      transition: opacity .2s, scale .14s cubic-bezier(.2, .7, .2, 1), box-shadow .2s; will-change: transform; }
     .dot.on { opacity: 1; }
     .dot.dim { opacity: .72; }
-    .dot.press { scale: .78; }
-    .dot.moving { box-shadow: 0 calc(3px * var(--u)) calc(12px * var(--u)) rgba(0,0,0,.28), 0 0 0 calc(5px * var(--u)) var(--live-soft); }
-    /* A soft glow under the dot that breathes while the bot works and swells as it moves. */
-    .halo { position: fixed; left: 0; top: 0; width: calc(46px * var(--u)); height: calc(46px * var(--u));
-      margin: calc(-23px * var(--u)) 0 0 calc(-23px * var(--u)); border-radius: 50%; opacity: 0;
-      background: radial-gradient(closest-side, var(--live-glow), transparent); transition: opacity .3s; will-change: transform; }
-    .halo.on { opacity: .55; }
-    .halo.moving { opacity: .9; }
-    .halo > i { display: block; width: 100%; height: 100%; border-radius: 50%; background: inherit; animation: breathe 2.4s ease-in-out infinite; }
-    /* The light trail: a few fading dots that follow the cursor's path while it glides. */
-    .trail { position: fixed; left: 0; top: 0; width: calc(11px * var(--u)); height: calc(11px * var(--u));
-      margin: calc(-5.5px * var(--u)) 0 0 calc(-5.5px * var(--u)); border-radius: 50%; background: var(--live);
-      opacity: 0; transition: opacity .18s; will-change: transform; }
+    .dot.press { scale: .8; }
+    .dot.moving { box-shadow: 0 calc(3px * var(--u)) calc(10px * var(--u)) rgba(0,0,0,.26), 0 0 0 calc(3px * var(--u)) var(--live-soft); }
     .tag, .toast { background: var(--card); color: var(--live); font: 600 calc(12.5px * var(--u))/1.2 var(--sans); white-space: nowrap; box-shadow: var(--pop-shadow); }
     .tag::before, .toast::before { content: ""; display: inline-block; vertical-align: middle; margin-right: calc(7px * var(--u)); width: calc(7px * var(--u)); height: calc(7px * var(--u)); border-radius: 50%;
       background: var(--live); animation: live 1.8s ease-in-out infinite; }
     /* Blocks, not flex boxes, so long labels and notes end in an ellipsis. */
     .tag { display: block; position: fixed; left: 0; top: 0; max-width: min(calc(260px * var(--u)), 70vw); overflow: hidden; text-overflow: ellipsis;
       padding: calc(4px * var(--u)) calc(10px * var(--u)) calc(4px * var(--u)) calc(9px * var(--u)); border-radius: 999px;
-      opacity: 0; scale: .92; transform-origin: 0 0; transition: opacity .16s, scale .22s cubic-bezier(.2, .9, .3, 1.2); will-change: transform; }
+      opacity: 0; scale: .92; transform-origin: 0 0; transition: opacity .16s, scale .22s cubic-bezier(.2, .7, .2, 1); will-change: transform; }
     .tag.on { opacity: 1; scale: 1; }
-    .tag.swap { animation: swap .26s cubic-bezier(.2, .9, .3, 1.2); }
-    /* The ring locks onto a target: it starts a little wide and snaps in, a light sweeps across it once,
-       and from one target to the next it slides instead of blinking. */
-    .ring { position: fixed; left: 0; top: 0; border: calc(2px * var(--u)) solid var(--live); background: var(--live-soft); border-radius: calc(8px * var(--u)); opacity: 0;
-      overflow: hidden; transition: opacity .2s, transform .26s cubic-bezier(.2, .8, .2, 1), width .26s cubic-bezier(.2, .8, .2, 1), height .26s cubic-bezier(.2, .8, .2, 1), box-shadow .2s, background-color .2s; }
+    .tag.swap { animation: swap .22s cubic-bezier(.2, .7, .2, 1); }
+    /* The ring softly highlights the target like the website's .fares .pick,
+       sliding cleanly from one target to the next. */
+    .ring { position: fixed; left: 0; top: 0; border: calc(1.5px * var(--u)) solid var(--live); background: var(--live-soft); border-radius: calc(10px * var(--u)); opacity: 0;
+      overflow: hidden; transition: opacity .22s cubic-bezier(.2, .7, .2, 1), transform .28s cubic-bezier(.2, .7, .2, 1), width .28s cubic-bezier(.2, .7, .2, 1), height .28s cubic-bezier(.2, .7, .2, 1), box-shadow .2s, background-color .2s; }
     .ring.on { opacity: 1; }
-    .ring.lock { animation: lock .32s cubic-bezier(.2, .9, .3, 1.1); }
-    .ring.lock::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 30%, rgba(255,255,255,.55) 50%, transparent 70%);
-      translate: -110% 0; animation: sweep .62s .08s cubic-bezier(.3, .6, .2, 1) forwards; }
-    .ring.flash { background-color: var(--live-flash); box-shadow: 0 0 0 calc(4px * var(--u)) var(--live-soft); }
+    .ring.lock { animation: lock .28s cubic-bezier(.2, .7, .2, 1); }
+    .ring.flash { background-color: var(--live-flash); box-shadow: 0 0 0 calc(3px * var(--u)) var(--live-soft); }
     .ring.typing { animation: typing 1.1s ease-in-out infinite; }
     .pulse { position: fixed; left: 0; top: 0; width: calc(15px * var(--u)); height: calc(15px * var(--u)); margin: calc(-7.5px * var(--u)) 0 0 calc(-7.5px * var(--u)); border-radius: 50%;
-      border: calc(2px * var(--u)) solid var(--live); opacity: .9; animation: ripple .5s cubic-bezier(.2, .7, .2, 1) forwards; }
-    .pulse.late { animation: ripple .62s .09s cubic-bezier(.2, .7, .2, 1) forwards; opacity: 0; border-width: calc(1.5px * var(--u)); }
-    .pulse.fill { border: 0; background: var(--live-soft); animation: ripple-fill .4s cubic-bezier(.2, .7, .2, 1) forwards; }
+      border: calc(1.5px * var(--u)) solid var(--live); opacity: .75; animation: ripple .46s cubic-bezier(.2, .7, .2, 1) forwards; }
     /* Reading a page: one soft band of light runs down what is in view. */
     .scan { position: fixed; left: 0; right: 0; top: 0; height: calc(120px * var(--u)); opacity: 0; pointer-events: none;
       background: linear-gradient(to bottom, transparent, var(--live-soft) 70%, var(--live-line) 98%, transparent);
       will-change: transform, opacity; }
     .scan.run { animation: scan .72s cubic-bezier(.4, .1, .3, 1) forwards; }
-    @keyframes ripple { from { scale: 1; opacity: .9; } to { scale: 3.6; opacity: 0; } }
-    @keyframes ripple-fill { from { scale: .6; opacity: 1; } to { scale: 2.6; opacity: 0; } }
+    @keyframes ripple { from { scale: 1; opacity: .75; } to { scale: 2.8; opacity: 0; } }
     @keyframes live { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.72); opacity: .75; } }
-    @keyframes breathe { 0%, 100% { transform: scale(.86); } 50% { transform: scale(1.08); } }
-    @keyframes lock { from { scale: 1.14; opacity: 0; } to { scale: 1; opacity: 1; } }
-    @keyframes sweep { to { translate: 110% 0; } }
-    @keyframes swap { from { scale: .94; } to { scale: 1; } }
-    @keyframes typing { 0%, 100% { box-shadow: 0 0 0 0 var(--live-soft); } 50% { box-shadow: 0 0 0 calc(5px * var(--u)) var(--live-soft); } }
+    @keyframes lock { from { scale: 1.06; opacity: 0; } to { scale: 1; opacity: 1; } }
+    @keyframes swap { from { scale: .96; } to { scale: 1; } }
+    @keyframes typing { 0%, 100% { box-shadow: 0 0 0 0 var(--live-soft); } 50% { box-shadow: 0 0 0 calc(4px * var(--u)) var(--live-soft); } }
     @keyframes scan { 0% { translate: 0 calc(-120px * var(--u)); opacity: 0; } 12% { opacity: 1; } 85% { opacity: .9; } 100% { translate: 0 var(--scan-h, 100vh); opacity: 0; } }
     .toast { display: block; position: fixed; left: 50%; bottom: calc(22px * var(--u)); translate: -50% 0; padding: calc(7px * var(--u)) calc(14px * var(--u)) calc(7px * var(--u)) calc(12px * var(--u));
-      border-radius: 999px; opacity: 0; transform: translateY(8px) scale(.96); transition: opacity .22s, transform .3s cubic-bezier(.2, .9, .3, 1.15); max-width: 80vw;
+      border-radius: 999px; opacity: 0; transform: translateY(8px) scale(.96); transition: opacity .22s, transform .3s cubic-bezier(.2, .7, .2, 1); max-width: 80vw;
       overflow: hidden; text-overflow: ellipsis; }
     .toast.on { opacity: 1; transform: none; }
-    @media (prefers-reduced-motion: reduce) { .halo > i, .ring.lock, .ring.lock::after, .ring.typing, .tag.swap { animation: none; } }
+    @media (prefers-reduced-motion: reduce) { .ring.lock, .ring.typing, .tag.swap { animation: none; } }
   `;
 
   // What the person can actually see: the visual viewport (smaller when the page is
@@ -173,18 +155,11 @@
     const style = document.createElement("style");
     style.textContent = css;
     dot = document.createElement("div"); dot.className = "dot";
-    halo = document.createElement("div"); halo.className = "halo"; halo.appendChild(document.createElement("i"));
     tag = document.createElement("div"); tag.className = "tag";
     ring = document.createElement("div"); ring.className = "ring"; ringOn = false;
     toast = document.createElement("div"); toast.className = "toast";
     scanner = document.createElement("div"); scanner.className = "scan";
-    trail = [];
-    for (let i = 0; i < TRAIL; i++) {
-      const t = document.createElement("div"); t.className = "trail";
-      t.style.scale = String(1 - i * 0.09);
-      trail.push(t);
-    }
-    root.append(style, scanner, ring, halo, ...trail.slice().reverse(), dot, tag, toast);
+    root.append(style, scanner, ring, dot, tag, toast);
     setUnit(unit());
     parent.appendChild(host);
     ensureTopLayer();
@@ -201,9 +176,7 @@
     setUnit(u);
     const inView = px >= v.l && px <= v.r && py >= v.t && py <= v.b;
     const [x, y] = keep(px, py, inView ? EDGE : M, v);
-    const at = `translate3d(${x}px, ${y}px, 0)`;
-    dot.style.transform = at;
-    halo.style.transform = at;
+    dot.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     // The label sits down and to the right of the dot, flips at edges, and is clamped on both axes.
     const m = 6 * u;
     const w = Math.min(tagW, Math.max(0, (v.r - v.l) - m * 2));
@@ -215,18 +188,8 @@
     tag.style.transform = `translate3d(${left}px, ${top}px, 0)`;
     return [x, y];
   };
-  // The light trail: dots on the glide's own curve, a few milliseconds behind the cursor each,
-  // so they make one tapered streak whatever the frame rate, and shrink into the dot as it lands.
-  const trace = (pts, on) => {
-    trail.forEach((t, i) => {
-      const p = pts && pts[i];
-      if (p) t.style.transform = `translate3d(${p[0]}px, ${p[1]}px, 0)`;
-      t.style.opacity = on && p ? String((0.5 - i * 0.055).toFixed(3)) : "0";
-    });
-  };
   const moving = (on) => {
     dot.classList.toggle("moving", on);
-    halo.classList.toggle("moving", on);
   };
   // Zooming, resizing or the keyboard moves what is visible: pull the cursor back in.
   let settling = 0;
@@ -261,17 +224,15 @@
     }
     if (fresh) {
       // Taking over from an earlier cursor: appear at once instead of fading in.
-      for (const el of [dot, halo, tag]) el.style.transition = "none";
+      for (const el of [dot, tag]) el.style.transition = "none";
       dot.classList.add("on");
-      halo.classList.add("on");
-      requestAnimationFrame(() => requestAnimationFrame(() => { for (const el of [dot, halo, tag]) el.style.transition = ""; }));
+      requestAnimationFrame(() => requestAnimationFrame(() => { for (const el of [dot, tag]) el.style.transition = ""; }));
     }
     dot.classList.add("on");
     dot.classList.remove("dim");
-    halo.classList.add("on");
     clearTimeout(idle);
     // Between steps the cursor stays visible; after a pause it softens slightly and clears the label.
-    idle = setTimeout(() => { dot.classList.add("dim"); halo.classList.remove("on"); tag.classList.remove("on"); }, 12000);
+    idle = setTimeout(() => { dot.classList.add("dim"); tag.classList.remove("on"); }, 12000);
     return true;
   };
 
@@ -423,12 +384,12 @@
           this.tx = x; this.ty = y;
           const fx0 = this.x, fy0 = this.y;
           const dist = Math.hypot(x - fx0, y - fy0);
-          // Quick and decisive: a short hop is about a sixth of a second, crossing the screen under half.
-          const dur = still ? 0 : ms || Math.max(150, Math.min(460, 120 + dist * 0.38));
+          // Calm, composed glide matching the website's .pointer (--out easing).
+          const dur = still ? 0 : ms || Math.max(260, Math.min(620, 200 + dist * 0.45));
           if (dur === 0 || dist < 1) { this.x = x; this.y = y; place(x, y); showRing(); return done(); }
           this.dur = dur;
-          // A slight arc, like a hand, not a ruler.
-          const bend = Math.min(48, dist * 0.1) * (x >= fx0 ? -1 : 1);
+          // A subtle organic curve, close to a straight glide.
+          const bend = Math.min(18, dist * 0.04) * (x >= fx0 ? -1 : 1);
           const cx = (fx0 + x) / 2 + (-(y - fy0) / dist) * bend;
           const cy = (fy0 + y) / 2 + ((x - fx0) / dist) * bend;
           // The glide plays by the frames that are drawn, not by the wall clock. A page busy
@@ -437,16 +398,6 @@
           // unseen and appear to jump. Here a stalled frame advances it by about one frame,
           // so a stall only pauses it. `moving` says when it has really arrived.
           const curve = (e) => { const u = 1 - e; return [u * u * fx0 + 2 * u * e * cx + e * e * x, u * u * fy0 + 2 * u * e * cy + e * e * y]; };
-          // Arc length along the curve, sampled once, to space the trail by distance.
-          const arcs = [0];
-          for (let i = 1, p = curve(0); i <= 48; i++) { const q = curve(i / 48); arcs.push(arcs[i - 1] + Math.hypot(q[0] - p[0], q[1] - p[1])); p = q; }
-          const arcAt = (e) => { const f = e * 48, i = Math.min(47, Math.floor(f)); return arcs[i] + (arcs[i + 1] - arcs[i]) * (f - i); };
-          const eAt = (len) => {
-            let i = 0;
-            while (i < 47 && arcs[i + 1] < len) i++;
-            const span = arcs[i + 1] - arcs[i];
-            return (i + (span > 0 ? (len - arcs[i]) / span : 0)) / 48;
-          };
           let played = 0, last = 0;
           let finished = false;
           this.moving = true;
@@ -457,7 +408,7 @@
             finished = true;
             if (glide !== glides) return done(); // a newer glide took over
             this.moving = false; this.x = x; this.y = y;
-            place(x, y); moving(false); trace(null, false); showRing(); done();
+            place(x, y); moving(false); showRing(); done();
           };
           const step = (now) => {
             if (finished) return;
@@ -468,15 +419,7 @@
             [this.x, this.y] = curve(e);
             const u = unit(), v = view();
             place(this.x, this.y, u, v);
-            if (k >= 0.72 && pendingRing) showRing();
-            if (TRAIL) {
-              // Evenly spaced along the path just travelled, a few screen pixels apart, and
-              // drawn in towards the dot as it lands so the streak shrinks into it.
-              const gap = 7 * u * (k < 0.8 ? 1 : Math.max(0, (1 - k) / 0.2));
-              const here = arcAt(e), pts = [];
-              for (let i = 1; i <= TRAIL; i++) { const p = curve(eAt(Math.max(0, here - i * gap))); pts.push(keep(p[0], p[1], EDGE, v)); }
-              trace(pts, k < 0.97);
-            }
+            if (k >= 0.78 && pendingRing) showRing();
             k < 1 ? requestAnimationFrame(step) : end();
           };
           requestAnimationFrame(step);
@@ -486,24 +429,22 @@
       });
     },
 
-    /** Press: the dot squishes, two rings spread from it and the target flashes. */
+    /** Press: the dot squishes to scale(.8) like the website's .pointer, with a soft ripple. */
     click() {
-      this.dur = still ? 0 : 90;
+      this.dur = still ? 0 : 110;
       return new Promise((done) => {
         try {
           if (!wake()) return done();
           showRing();
           dot.classList.add("press");
           const [px, py] = keep(this.x, this.y, EDGE);
-          for (const kind of still ? ["pulse"] : ["pulse fill", "pulse", "pulse late"]) {
-            const p = document.createElement("div");
-            p.className = kind;
-            p.style.transform = `translate(${px}px, ${py}px)`;
-            root.appendChild(p);
-            setTimeout(() => p.remove(), 800);
-          }
+          const p = document.createElement("div");
+          p.className = "pulse";
+          p.style.transform = `translate(${px}px, ${py}px)`;
+          root.appendChild(p);
+          setTimeout(() => p.remove(), 550);
           if (ringOn) { ring.classList.add("flash"); setTimeout(() => ring.classList.remove("flash"), 220); }
-          setTimeout(() => { dot.classList.remove("press"); done(); }, still ? 0 : 110);
+          setTimeout(() => { dot.classList.remove("press"); done(); }, still ? 0 : 130);
         } catch (e) { done(); }
       });
     },
@@ -538,9 +479,8 @@
     hide() {
       try {
         if (!host) return;
-        dot.classList.remove("on"); halo.classList.remove("on"); tag.classList.remove("on");
+        dot.classList.remove("on"); tag.classList.remove("on");
         ring.classList.remove("on", "typing"); ringOn = false; toast.classList.remove("on"); scanner.classList.remove("run");
-        trace(null, false);
       } catch (e) {}
     },
 

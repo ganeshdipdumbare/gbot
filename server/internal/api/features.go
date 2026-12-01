@@ -38,6 +38,8 @@ func (s *Server) routesV2(mux *http.ServeMux) {
 	mux.Handle("POST /api/bots/{id}/computer/{action}", s.authed(s.computerAction))
 	mux.Handle("GET /api/bots/{id}/computer/screen", s.authed(s.computerScreen))
 	mux.Handle("GET /api/bots/{id}/computer/stream", s.authed(s.computerStream))
+	mux.Handle("GET /api/bots/{id}/computer/voxl", s.authed(s.computerVoxlRedirect))
+	mux.Handle("/api/bots/{id}/computer/voxl/{path...}", s.authed(s.computerVoxl))
 
 	mux.Handle("GET /api/bots/{id}/routines", s.authed(s.listRoutines))
 	mux.Handle("POST /api/bots/{id}/routines", s.authed(s.createRoutine))

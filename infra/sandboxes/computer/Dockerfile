@@ -8,9 +8,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev l
 COPY capture.c /src/capture.c
 RUN gcc -O2 -o /gbot-capture /src/capture.c -lX11 -ljpeg -lpng
 
+# voxl: 60 FPS H.264 WebSocket desktop streamer (input, clipboard, files, XFixes cursor).
+# Built without PulseAudio (--no-default-features) so the runtime image stays small.
+FROM rust:1.86-bookworm AS voxl
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      clang libclang-dev pkg-config libx264-dev libyuv-dev libopus-dev esbuild \
+    && rm -rf /var/lib/apt/lists/*
+RUN cargo install voxl-server --version 0.4.0 --no-default-features --locked --root /opt/voxl
+
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
       xvfb fluxbox tint2 hsetroot xterm xdotool x11-utils x11-xserver-utils libjpeg62-turbo libpng16-16 \
+      libx264-164 libyuv0 libopus0 socat \
       chromium fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-inter fonts-jetbrains-mono \
       adwaita-icon-theme librsvg2-common tzdata \
       python3 python3-pip python3-tk python3-xlib wmctrl ca-certificates curl git jq procps unzip less \
@@ -26,6 +35,7 @@ COPY wallpaper.py /tmp/wallpaper.py
 RUN python3 /tmp/wallpaper.py /usr/local/share/gbot && rm /tmp/wallpaper.py
 
 COPY --from=capture /gbot-capture /usr/local/bin/gbot-capture
+COPY --from=voxl /opt/voxl/bin/voxl /usr/local/bin/voxl
 COPY start.sh /usr/local/bin/gbot-desktop
 COPY run.sh /usr/local/bin/gbot-run
 COPY browser.sh /usr/local/bin/gbot-browser
