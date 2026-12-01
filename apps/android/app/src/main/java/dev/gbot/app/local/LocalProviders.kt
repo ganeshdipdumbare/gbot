@@ -157,13 +157,15 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
         onText: (String) -> Unit,
         execute: suspend (ToolCall) -> String,
         beforeDone: (String) -> String? = { null },
+        sessionId: String? = null,
     ): String = withContext(Dispatchers.IO) {
         val key = key(p.id).orEmpty()
         val base = p.baseUrl.trimEnd('/').ifBlank { defaultBase(p.kind) }
+        val extra = providerHeaders(base, sessionId?.takeIf { it.isNotBlank() } ?: p.id)
         when (p.kind) {
-            "anthropic" -> anthropic(base, key, model, system, history, prompt, tools, onText, execute, beforeDone)
-            "gemini" -> gemini(base, key, model, system, history, prompt, tools, onText, execute, beforeDone)
-            else -> openai(base, key, model, system, history, prompt, tools, onText, execute, beforeDone)
+            "anthropic" -> anthropic(base, key, model, system, history, prompt, tools, onText, execute, beforeDone, extra)
+            "gemini" -> gemini(base, key, model, system, history, prompt, tools, onText, execute, beforeDone, extra)
+            else -> openai(base, key, model, system, history, prompt, tools, onText, execute, beforeDone, extra)
         }
     }
 
@@ -171,6 +173,7 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
         base: String, key: String, model: String, system: String, history: List<Message>, prompt: String,
         tools: List<ToolSchema>, onText: (String) -> Unit, execute: suspend (ToolCall) -> String,
         beforeDone: (String) -> String?,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): String {
         val messages = mutableListOf<JsonObject>()
         messages += buildJsonObject { put("role", "system"); put("content", system) }
@@ -198,7 +201,7 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
                 if (toolJson.isNotEmpty()) put("tools", JsonArray(toolJson))
             }
             val r = try {
-                post("$base/chat/completions", mapOf("Authorization" to "Bearer $key"), body)
+                post("$base/chat/completions", extraHeaders + mapOf("Authorization" to "Bearer $key"), body)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 held?.let { return it } ?: throw e
@@ -247,6 +250,7 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
         base: String, key: String, model: String, system: String, history: List<Message>, prompt: String,
         tools: List<ToolSchema>, onText: (String) -> Unit, execute: suspend (ToolCall) -> String,
         beforeDone: (String) -> String?,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): String {
         val messages = mutableListOf<JsonObject>()
         history.forEach { messages += wireAnthropic(it) }
@@ -280,7 +284,7 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
                 if (toolJson.isNotEmpty()) put("tools", JsonArray(toolJson))
             }
             val r = try {
-                post("$base/v1/messages", mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body)
+                post("$base/v1/messages", extraHeaders + mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"), body)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 held?.let { return it } ?: throw e
@@ -329,6 +333,7 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
         base: String, key: String, model: String, system: String, history: List<Message>, prompt: String,
         tools: List<ToolSchema>, onText: (String) -> Unit, execute: suspend (ToolCall) -> String,
         beforeDone: (String) -> String?,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): String {
         val contents = mutableListOf<JsonObject>()
         history.forEach { contents += wireGemini(it) }
@@ -352,7 +357,7 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
                 if (toolJson.isNotEmpty()) putJsonArray("tools") { addJsonObject { put("functionDeclarations", JsonArray(toolJson)) } }
             }
             val r = try {
-                post("$base/models/$model:generateContent?key=$key", emptyMap(), body)
+                post("$base/models/$model:generateContent?key=$key", extraHeaders, body)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 held?.let { return it } ?: throw e
@@ -511,6 +516,27 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
             "anthropic" -> "https://api.anthropic.com"
             "gemini" -> "https://generativelanguage.googleapis.com/v1beta"
             else -> "https://api.openai.com/v1"
+        }
+
+        /**
+         * OpenCode Go requires a stable `x-opencode-session` header per conversation
+         * (for KV-cache routing) plus a non-generic User-Agent, returning 400
+         * MissingSessionID without it.
+         */
+        fun providerHeaders(baseUrl: String, sessionKey: String): Map<String, String> {
+            val host = runCatching { java.net.URI(baseUrl).host?.lowercase() }.getOrNull().orEmpty()
+            if (host != "opencode.ai" && !host.endsWith(".opencode.ai")) return emptyMap()
+            return mapOf(
+                "User-Agent" to "gbot-android",
+                "x-opencode-session" to openCodeSessionId(sessionKey),
+            )
+        }
+
+        fun openCodeSessionId(key: String): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(key.toByteArray(Charsets.UTF_8))
+            val hex = digest.take(16).joinToString("") { "%02x".format(it) }
+            return "ses_$hex"
         }
 
         fun parseObject(s: String?): JsonObject = runCatching {

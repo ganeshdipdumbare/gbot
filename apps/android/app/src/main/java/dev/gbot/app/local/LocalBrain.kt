@@ -655,6 +655,7 @@ class LocalBrain(
                                     onText = {},
                                     execute = { call -> executeTool(tools, rs, bot, group, call.name, call.arguments.toJson(), ::stage) },
                                     beforeDone = rs::beforeDone,
+                                    sessionId = group?.id ?: bot.id,
                                 )
                             } ?: throw IllegalStateException(
                                 "${model.provider.name} was still going after ${PROVIDER_TIMEOUT_MS / 60000} minutes, so I stopped. " +
@@ -854,6 +855,7 @@ class LocalBrain(
         planAsk(prompt, history, group, bot), emptyList(),
         onText = {},
         execute = { "" },
+        sessionId = group?.id ?: bot.id,
     )
 
     private suspend fun runLocal(

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -199,7 +200,11 @@ func (r *Runtime) modelFor(model string) (kritrim.Model, error) {
 	// Provider traffic goes through the same guard as discovery, so a
 	// configured address cannot reach the server's own services when
 	// GBOT_BLOCK_PRIVATE_NETWORK is set.
-	cfg := kritrim.ModelConfig{APIKey: p.key, BaseURL: p.baseURL, Client: netguard.Client(10 * time.Minute)}
+	client := netguard.Client(10 * time.Minute)
+	if isOpenCodeURL(p.baseURL) {
+		client.Transport = &openCodeTransport{base: client.Transport, fallbackKey: p.id}
+	}
+	cfg := kritrim.ModelConfig{APIKey: p.key, BaseURL: p.baseURL, Client: client}
 	switch p.kind {
 	case "anthropic":
 		return kritrim.Anthropic(name, cfg), nil
@@ -333,4 +338,42 @@ func sealerOpen(sealer *crypto.Sealer, sealed, aad []byte) ([]byte, error) {
 		return nil, fmt.Errorf("secret storage is not configured")
 	}
 	return sealer.Open(sealed, aad)
+}
+
+func isOpenCodeURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "opencode.ai" || strings.HasSuffix(host, ".opencode.ai")
+}
+
+func openCodeSessionID(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "ses_" + hex.EncodeToString(sum[:16])
+}
+
+// openCodeTransport attaches the session header OpenCode Go requires for
+// KV-cache routing (without it, OpenCode Go returns 400 MissingSessionID).
+type openCodeTransport struct {
+	base        http.RoundTripper
+	fallbackKey string
+}
+
+func (t *openCodeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header.Set("User-Agent", "gbot")
+	if clone.Header.Get("x-opencode-session") == "" {
+		key := threadOf(req.Context())
+		if key == "" {
+			key = t.fallbackKey
+		}
+		clone.Header.Set("x-opencode-session", openCodeSessionID(key))
+	}
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(clone)
 }

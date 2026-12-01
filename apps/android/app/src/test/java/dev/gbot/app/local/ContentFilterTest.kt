@@ -29,4 +29,17 @@ class ContentFilterTest {
         assertNotNull(ContentFilter.explain(ProviderError(400, out).message!!))
         assertEquals("400 bad", ProviderError(400, "bad").message)
     }
+
+    @Test fun openCodeHeaders() {
+        assertTrue(LocalProviders.providerHeaders("https://api.openai.com/v1", "bot1").isEmpty())
+        val h1 = LocalProviders.providerHeaders("https://opencode.ai/inference/go/openai/v1", "bot1")
+        val h2 = LocalProviders.providerHeaders("https://opencode.ai/inference/go/openai/v1", "bot1")
+        val h3 = LocalProviders.providerHeaders("https://opencode.ai/inference/go/openai/v1", "bot2")
+        val ses = h1["x-opencode-session"]
+        assertNotNull(ses)
+        assertTrue(ses!!.startsWith("ses_") && ses.length == 36)
+        assertEquals(ses, h2["x-opencode-session"])
+        assertFalse(ses == h3["x-opencode-session"])
+        assertEquals("gbot-android", h1["User-Agent"])
+    }
 }
