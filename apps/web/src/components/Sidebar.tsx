@@ -170,9 +170,9 @@ export function Sidebar({ activeId, compact, onSelect, onHatch, onSettings, onSe
         {!loaded && (
           <div className={compact ? "flex flex-col items-center gap-1 pt-1" : "space-y-px"} aria-hidden>
             {[0, 1, 2, 3].map((i) => compact
-              ? <Skeleton key={i} className="size-10 rounded-full!" />
-              : <div key={i} className="flex items-center gap-2.5 p-2">
-                  <Skeleton className="size-8 rounded-full!" />
+              ? <Skeleton key={i} className="size-12 rounded-full!" />
+              : <div key={i} className="flex items-center gap-3 p-2">
+                  <Skeleton className="size-14 rounded-full!" />
                   <div className="flex-1 space-y-1.5"><Skeleton className="h-3 w-24" /><Skeleton className="h-2.5 w-36" /></div>
                 </div>)}
           </div>
@@ -189,7 +189,7 @@ export function Sidebar({ activeId, compact, onSelect, onHatch, onSettings, onSe
                 onClick={() => onSelect(b.id)}
                 onMenu={(e) => openMenu(e, b)}
                 onHover={(el) => hover(el, b.name, b.title || "General-purpose bot")}
-                avatar={<BotAvatar bot={b} p={live && !bp?.live ? { state: bp?.state ?? "idle", live: true } : bp} />}
+                avatar={<BotAvatar bot={b} size={compact ? 48 : 58} p={live && !bp?.live ? { state: bp?.state ?? "idle", live: true } : bp} />}
                 name={b.name}
                 titleText={b.title ? `${b.name} — ${b.title}` : b.name}
                 pinned={b.pinned}
@@ -219,7 +219,7 @@ export function Sidebar({ activeId, compact, onSelect, onHatch, onSettings, onSe
                       active={groupKey(g.id) === activeId}
                       onClick={() => onSelect(groupKey(g.id))}
                       onHover={(el) => hover(el, g.name, members.map((b) => b.name).join(", "))}
-                      avatar={<div className="size-[52px] grid place-items-center transition-transform duration-200 ease-out group-hover:scale-[1.03]"><Stack bots={members} size={28} presence={presence} /></div>}
+                      avatar={<div className={`${compact ? "size-12" : "size-[58px]"} grid place-items-center transition-transform duration-200 ease-out group-hover:scale-[1.03]`}><Stack bots={members} size={compact ? 28 : 32} presence={presence} /></div>}
                       name={g.name}
                       titleText={`${g.name} — ${members.map((b) => b.name).join(", ")}`}
                       time={timeAgo(g.lastMessage?.createdAt)}
@@ -317,7 +317,7 @@ export function Sidebar({ activeId, compact, onSelect, onHatch, onSettings, onSe
             ? <p className="text-[14px] text-ink-2">No hidden bots.</p>
             : hiddenBots.map((b) => (
                 <div key={b.id} className="flex items-center gap-3 py-2">
-                  <BotAvatar bot={b} p={presence[b.id]} />
+                  <BotAvatar bot={b} size={48} p={presence[b.id]} />
                   <span className="flex-1 truncate text-[14px]">{b.name}</span>
                   <Button variant="soft" onClick={() => unhide(b)}>Show</Button>
                 </div>
@@ -334,12 +334,12 @@ function preview(b: Bot, p?: Presence) {
   return b.title || "New bot";
 }
 
-const BotAvatar = memo(function BotAvatar({ bot, p }: { bot: Bot; p?: Presence }) {
+const BotAvatar = memo(function BotAvatar({ bot, p, size = 58 }: { bot: Bot; p?: Presence; size?: number }) {
   return (
     <div className="relative shrink-0 transition-transform duration-200 ease-out group-hover:scale-[1.04]">
-      <Gbot look={bot.look} seed={bot.id} size={52} mood={moodOf(p, bot)} />
-      {p?.state === "waiting" && <span className="absolute -top-px -right-px size-2.5 rounded-full bg-danger ring-2 ring-[var(--chrome)]" title="Needs you" />}
-      {p?.live && p.state !== "waiting" && <span className="absolute -bottom-px -right-px size-2.5 rounded-full bg-live ring-2 ring-[var(--chrome)]" title="Its computer is on" />}
+      <Gbot look={bot.look} seed={bot.id} size={size} mood={moodOf(p, bot)} />
+      {p?.state === "waiting" && <span className="absolute top-0.5 right-0.5 size-2.5 rounded-full bg-danger ring-2 ring-[var(--chrome)]" title="Needs you" />}
+      {p?.live && p.state !== "waiting" && <span className="absolute bottom-0.5 right-0.5 size-2.5 rounded-full bg-live ring-2 ring-[var(--chrome)]" title="Its computer is on" />}
     </div>
   );
 });
@@ -376,7 +376,7 @@ function Row({ compact, active, onClick, onMenu, onHover, avatar, name, titleTex
       onFocus={(e) => onHover?.(e.currentTarget)} onBlur={() => onHover?.(null)}
       aria-label={titleText}
       aria-current={active ? "page" : undefined}
-      className={`group w-full flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors duration-[120ms] cursor-pointer ${active ? "bg-selected" : "hover:bg-hover"}`}
+      className={`group w-full flex items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors duration-[120ms] cursor-pointer ${active ? "bg-selected" : "hover:bg-hover"}`}
     >
       {avatar}
       <div className="min-w-0 flex-1">

@@ -284,7 +284,7 @@ function Providers() {
         <p className="text-[12.5px] text-ink-2 mt-2">A bot uses its own model if you set one, otherwise this. If a model isn't connected, it falls back to the best available.</p>
         {models && !hasLocal && (
           <div className="mt-3 rounded-[10px] bg-surface-2 p-4 flex gap-3">
-            <Gbot seed="plug" look={{ shape: "pill", hue: "sky", eyes: "dot" }} mood="waiting" size={52} />
+            <Gbot seed="plug" look={{ shape: "pill", hue: "sky", eyes: "dot" }} mood="waiting" size={64} />
             <div className="text-[14px]">
               <div className="font-semibold">Connect a model provider</div>
               <p className="text-ink-2 mt-1">Run <a className="underline" href="https://ollama.com" target="_blank" rel="noreferrer">Ollama</a>, LM Studio, vLLM or any OpenAI-compatible server, or add Anthropic or Gemini below. For Ollama, pull a small model with tools:</p>
@@ -914,7 +914,7 @@ function Row({ title, ok, detail }: { title: string; ok: boolean; detail: string
 function Empty({ text }: { text: string }) {
   return (
     <div className="text-center py-8">
-      <Gbot seed="empty-int" look={{ shape: "cloud", hue: "cream", eyes: "dot" }} mood="sleepy" size={52} className="mx-auto" />
+      <Gbot seed="empty-int" look={{ shape: "cloud", hue: "cream", eyes: "dot" }} mood="sleepy" size={64} className="mx-auto" />
       <p className="text-[13px] text-ink-2 mt-2">{text}</p>
     </div>
   );

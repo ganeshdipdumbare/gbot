@@ -500,9 +500,9 @@ void main() {
 
         // Fit the camera so the body fills the square, seen a little from above.
         val tall = o.height * cos(LIFT) + 2f * o.depth * sin(LIFT)
-        val extent = max(tall, o.width) / 0.78f
+        val extent = max(tall, o.width) / 0.88f
         val dist = extent / (2 * tan(6.5f * DEG))
-        val cy = o.height * 0.51f
+        val cy = o.height * 0.515f
         Matrix.setLookAtM(view, 0, 0f, cy + sin(LIFT) * dist, cos(LIFT) * dist, 0f, cy, 0f, 0f, 1f, 0f)
         Matrix.perspectiveM(proj, 0, 13f, 1f, 0.1f, 200f)
         // Flip y, so the read-back rows come out top first.

@@ -15,7 +15,7 @@ export function LookPicker({ look, seed, onChange }: { look: Look; seed: string;
       <Row title="Shape">
         {shapes.map((o) => (
           <Choice key={o} on={t.shape === o} label={cap(o)} onClick={() => setT({ shape: o })}>
-            <Gbot look={{ ...t, shape: o }} seed={seed} size={36} />
+            <Gbot look={{ ...t, shape: o }} seed={seed} size={44} />
           </Choice>
         ))}
       </Row>
@@ -29,7 +29,7 @@ export function LookPicker({ look, seed, onChange }: { look: Look; seed: string;
       <Row title="Eyes">
         {eyeStyles.map((o) => (
           <Choice key={o} on={t.eyes === o} label={eyeLabels[o]} onClick={() => setT({ eyes: o })}>
-            <Gbot look={{ ...t, eyes: o }} seed={seed} size={36} />
+            <Gbot look={{ ...t, eyes: o }} seed={seed} size={44} />
           </Choice>
         ))}
       </Row>

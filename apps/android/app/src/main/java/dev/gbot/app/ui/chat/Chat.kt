@@ -173,7 +173,7 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
             bot?.name ?: group!!.name, leave, subtitle = job,
             lead = {
                 Box(Modifier.clip(CircleShape).tap { nav.navigate(if (bot != null) R.bot(bot.id) else R.group(group!!.id)) }) {
-                    if (bot != null) Gbot(bot.look, bot.id, 42, mood = moodOf(p, bot), sharedKey = "bot:${bot.id}") else Stack(members, 28, presence)
+                    if (bot != null) Gbot(bot.look, bot.id, 46, mood = moodOf(p, bot), sharedKey = "bot:${bot.id}") else Stack(members, 32, presence)
                 }
             },
         ) {
@@ -353,7 +353,7 @@ private fun Transcript(key: ChatKey, bot: Bot?, group: Group?, members: List<Bot
                 val b = byId[id] ?: return@items
                 val pr = s.presence[id]
                 Row(Modifier.animateItem(fadeInSpec = Motion.quick(), placementSpec = null, fadeOutSpec = Motion.fast()).padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Gbot(b.look, b.id, 40, mood = if (pr?.state == "working") "working" else "thinking")
+                    Gbot(b.look, b.id, 44, mood = if (pr?.state == "working") "working" else "thinking")
                     Spacer(Modifier.width(10.dp))
                     Text((if (group != null) "${b.name} · " else "") + (pr?.detail ?: if (pr?.state == "working") "Working" else "Thinking"), style = T.small, color = g.ink3)
                 }
@@ -420,7 +420,7 @@ private fun Bubble(m: Message, author: Bot?, first: Boolean, last: Boolean, inGr
     else RoundedCornerShape(if (first) big else small, big, big, if (last) big else small)
     Row(Modifier.fillMaxWidth().padding(top = if (first) 10.dp else 2.dp), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
         if (!mine) {
-            Box(Modifier.width(40.dp)) { if (face != null && author != null) Gbot(author.look, author.id, 34, mood = face) }
+            Box(Modifier.width(44.dp)) { if (face != null && author != null) Gbot(author.look, author.id, 38, mood = face) }
         }
         Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start, modifier = Modifier.widthIn(max = 320.dp)) {
             if (named && first && !mine && author != null) Text(author.name, style = T.tiny, color = g.ink3, modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))

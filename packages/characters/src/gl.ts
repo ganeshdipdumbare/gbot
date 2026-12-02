@@ -755,9 +755,9 @@ function setShape(r: Rig, shape: string, eyes: string) {
 function frame(r: Rig) {
   const { height, width, depth } = r.outline;
   const tall = height * Math.cos(LIFT) + 2 * depth * Math.sin(LIFT);
-  const extent = Math.max(tall, width) / 0.78;
+  const extent = Math.max(tall, width) / 0.88;
   const dist = extent / (2 * Math.tan(6.5 * DEG));
-  const cy = height * 0.51;
+  const cy = height * 0.515;
   r.camera.position.set(0, cy + Math.sin(LIFT) * dist, Math.cos(LIFT) * dist);
   r.camera.lookAt(0, cy, 0);
   r.camera.updateProjectionMatrix();

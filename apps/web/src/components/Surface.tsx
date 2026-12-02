@@ -63,8 +63,8 @@ export function SurfaceRow({ m, author, enter }: { m: Message; author?: Bot; ent
 
   return (
     <div className={`${enter} flex items-end gap-2 mt-3`}>
-      <div className="w-[34px] shrink-0">
-        {author && <Gbot look={author.look} seed={author.id} size={34} mood={live ? "waiting" : "idle"} />}
+      <div className="w-10 shrink-0">
+        {author && <Gbot look={author.look} seed={author.id} size={40} mood={live ? "waiting" : "idle"} />}
       </div>
       <div className="flex flex-col items-start w-full max-w-[min(88%,460px)] min-w-0">
         {title && <span className="text-[12px] text-ink-3 mb-1 ml-1">{title}</span>}

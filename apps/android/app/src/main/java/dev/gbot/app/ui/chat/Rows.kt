@@ -130,7 +130,7 @@ fun PictureRow(m: Message, author: Bot?, face: String? = null) {
         missing = img == null
     }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Bottom) {
-        Box(Modifier.width(40.dp)) { if (face != null && author != null) Gbot(author.look, author.id, 34, mood = face) }
+        Box(Modifier.width(44.dp)) { if (face != null && author != null) Gbot(author.look, author.id, 38, mood = face) }
         Column(Modifier.widthIn(max = 320.dp)) {
             Text(m.content, style = T.tiny, color = g.ink3, modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))
             val shape = RoundedCornerShape(18.dp)
@@ -189,7 +189,7 @@ fun Exchange(m: Message, bots: List<Bot>) {
     val line = if (outbound) "Sent" else "Received"
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.clip(RoundedCornerShape(50)).tap { open = true }.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (peer != null) { Gbot(peer.look, peer.id, 22); Spacer(Modifier.width(6.dp)) }
+            if (peer != null) { Gbot(peer.look, peer.id, 26); Spacer(Modifier.width(6.dp)) }
             Text(label, style = T.small, color = g.ink2)
         }
         Text(line, style = T.tiny.copy(fontSize = 12.5.sp), color = g.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 320.dp))
@@ -197,9 +197,9 @@ fun Exchange(m: Message, bots: List<Bot>) {
     if (open) Dialog(onDismissRequest = { open = false }) {
         Column(Modifier.clip(RoundedCornerShape(22.dp)).background(if (g.dark) androidx.compose.ui.graphics.Color(0xFF262626) else androidx.compose.ui.graphics.Color.White).padding(18.dp).heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(50)).background(g.surface).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (left != null) Gbot(left.look, left.id, 24)
+                if (left != null) Gbot(left.look, left.id, 26)
                 Text(" ${left?.name ?: "A bot"}  ${if (outbound) "→" else "←"}  ", style = T.small.copy(fontWeight = FontWeight.Medium), color = g.ink)
-                if (right != null) Gbot(right.look, right.id, 24)
+                if (right != null) Gbot(right.look, right.id, 26)
                 Text(" ${right?.name ?: "A bot"}", style = T.small.copy(fontWeight = FontWeight.Medium), color = g.ink)
             }
             Turn(from) { Text(m.str("message").orEmpty(), style = T.body, color = g.ink) }
@@ -234,7 +234,7 @@ fun RoundCard(ms: List<Message>, bots: List<Bot>) {
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.clip(RoundedCornerShape(50)).tap { open = true }.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             tos.filterNotNull().take(3).forEachIndexed { i, b ->
-                Box(Modifier.padding(start = if (i == 0) 0.dp else 2.dp)) { Gbot(b.look, b.id, 22) }
+                Box(Modifier.padding(start = if (i == 0) 0.dp else 2.dp)) { Gbot(b.look, b.id, 26) }
             }
             Spacer(Modifier.width(6.dp))
             Text("Asked ${names(tos)}", style = T.small, color = g.ink2)
@@ -244,7 +244,7 @@ fun RoundCard(ms: List<Message>, bots: List<Bot>) {
     if (open) Dialog(onDismissRequest = { open = false }) {
         Column(Modifier.clip(RoundedCornerShape(22.dp)).background(if (g.dark) androidx.compose.ui.graphics.Color(0xFF262626) else androidx.compose.ui.graphics.Color.White).padding(18.dp).heightIn(max = 600.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(50)).background(g.surface).padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (from != null) Gbot(from.look, from.id, 24)
+                if (from != null) Gbot(from.look, from.id, 26)
                 Text(" ${from?.name ?: "A bot"} messaged ${ms.size} bots", style = T.small.copy(fontWeight = FontWeight.Medium), color = g.ink)
             }
             ms.forEachIndexed { i, m ->
@@ -260,7 +260,7 @@ fun RoundCard(ms: List<Message>, bots: List<Bot>) {
 private fun Turn(bot: Bot?, label: String? = null, content: @Composable () -> Unit) {
     val g = LocalG.current
     Row {
-        Box(Modifier.width(40.dp).padding(top = 2.dp)) { if (bot != null) Gbot(bot.look, bot.id, 36) }
+        Box(Modifier.width(44.dp).padding(top = 2.dp)) { if (bot != null) Gbot(bot.look, bot.id, 38) }
         Column(Modifier.weight(1f)) {
             Text(label ?: bot?.name ?: "Removed bot", style = T.tiny, color = g.ink3, modifier = Modifier.padding(bottom = 4.dp))
             Box(Modifier.clip(RoundedCornerShape(16.dp)).background(g.surface).padding(horizontal = 14.dp, vertical = 8.dp)) { content() }
@@ -338,7 +338,7 @@ fun Card(m: Message, bot: Bot, onTakeover: () -> Unit, face: String? = null) {
 
     Column(Modifier.padding(vertical = 10.dp).widthIn(max = 520.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(g.surface).border(1.dp, g.warning.copy(alpha = 0.25f), RoundedCornerShape(18.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (face != null) { Gbot(bot.look, bot.id, 24, mood = face); Spacer(Modifier.width(8.dp)) }
+            if (face != null) { Gbot(bot.look, bot.id, 28, mood = face); Spacer(Modifier.width(8.dp)) }
             Text(bot.name, style = T.small.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp), color = g.ink, modifier = Modifier.weight(1f), maxLines = 1)
             Row(Modifier.clip(RoundedCornerShape(50)).background(g.warning.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(g.warning))
@@ -388,7 +388,7 @@ fun EventLine(m: Message, author: Bot?, onTap: (() -> Unit)? = null, face: Strin
     val err = m.kind == "error"
     val row = Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 12.dp).let { if (onTap != null) it.tap(onClick = onTap) else it }
     Row(row, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        if (face != null && author != null) { Gbot(author.look, author.id, 22, mood = face); Spacer(Modifier.width(6.dp)) }
+        if (face != null && author != null) { Gbot(author.look, author.id, 26, mood = face); Spacer(Modifier.width(6.dp)) }
         if (m.kind == "routine") { Icon("clock", size = 14.dp, color = g.ink2); Spacer(Modifier.width(4.dp)) }
         if (m.kind == "browser") { Icon("screen", size = 14.dp, color = g.ink2); Spacer(Modifier.width(4.dp)) }
         Markdown(m.content, color = if (err) g.danger else g.ink2, style = T.small.copy(textAlign = TextAlign.Center))

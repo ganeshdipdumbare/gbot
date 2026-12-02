@@ -60,7 +60,7 @@ export function Shell() {
   const [side, setSide] = useState<null | "computer">(null);
   const [takeover, setTakeover] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
-  const [sidebarW, setSidebarW] = useState(() => savedWidth("gbot.sidebarW", 272, 64, 420));
+  const [sidebarW, setSidebarW] = useState(() => savedWidth("gbot.sidebarW", 272, 72, 420));
   const [sideW, setSideW] = useState(() => savedWidth("gbot.sideW", 420, 320, 760));
   const wide = useMediaQuery("(min-width: 820px)");
   const roomy = useMediaQuery("(min-width: 1180px)");
@@ -134,7 +134,7 @@ export function Shell() {
       {wide ? (
         <>
           <aside style={{ width: sidebarW }} className="shrink-0 h-full hairline-r">{sidebar}</aside>
-          <Splitter label="Resize bot list" onMove={(dx) => setSidebarW((w) => clamp(w + dx, 64, 420))} />
+          <Splitter label="Resize bot list" onMove={(dx) => setSidebarW((w) => clamp(w + dx, 72, 420))} />
         </>
       ) : (
         <AnimatePresence>

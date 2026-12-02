@@ -106,7 +106,7 @@ export const GbotSvg = memo(function GbotSvg({ look, seed = "gbot", mood = "idle
 
   return (
     <svg
-      viewBox="-3 -3 106 106"
+      viewBox="3 3 94 94"
       width={size}
       height={size}
       className={`gbot ${className ?? ""}`}

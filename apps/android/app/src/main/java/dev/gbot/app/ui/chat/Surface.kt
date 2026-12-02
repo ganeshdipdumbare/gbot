@@ -162,7 +162,7 @@ fun SurfaceRow(m: Message, author: Bot?, face: String? = null) {
     }
 
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Bottom) {
-        Box(Modifier.width(40.dp)) { if (face != null && author != null) Gbot(author.look, author.id, 34, mood = face) }
+        Box(Modifier.width(44.dp)) { if (face != null && author != null) Gbot(author.look, author.id, 38, mood = face) }
         Column(Modifier.widthIn(max = 340.dp)) {
             val title = m.str("title") ?: if (isCard) "" else m.content
             if (title.isNotEmpty()) Text(title, style = T.tiny, color = g.ink3, modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))

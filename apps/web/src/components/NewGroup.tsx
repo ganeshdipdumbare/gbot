@@ -50,7 +50,7 @@ export function NewGroup({ open, onClose, onCreated }: { open: boolean; onClose:
                   <motion.button key={b.id} whileTap={{ scale: 0.94 }} transition={bouncy} onClick={() => toggle(b.id)}
                     className={`relative flex flex-col items-center gap-1 rounded-2xl p-2.5 cursor-pointer transition-colors ${i >= 0 ? "bg-surface ring-2 ring-ink" : "hover:bg-hover"}`}
                     aria-pressed={i >= 0}>
-                    <Gbot look={b.look} seed={b.id} size={44} mood={i >= 0 ? "happy" : "idle"} />
+                    <Gbot look={b.look} seed={b.id} size={50} mood={i >= 0 ? "happy" : "idle"} />
                     <span className="text-[13px] font-semibold truncate max-w-full">{b.name}</span>
                     {i >= 0 && <span className="absolute top-1.5 right-1.5 size-5 rounded-full bg-ink text-bg text-[11px] font-bold grid place-items-center">{i + 1}</span>}
                   </motion.button>
@@ -81,7 +81,7 @@ export function GroupSettings({ open, group, onClose }: { open: boolean; group?:
         <ul className="space-y-1">
           {members.map((b, i) => (
             <li key={b!.id} className="flex items-center gap-3 rounded-2xl px-2 py-2">
-              <Gbot look={b!.look} seed={b!.id} size={36} />
+              <Gbot look={b!.look} seed={b!.id} size={42} />
               <div className="min-w-0">
                 <div className="font-semibold text-[14px]">{b!.name}{i === 0 && <span className="ml-2 text-[11px] font-semibold uppercase tracking-wide text-live">Lead</span>}</div>
                 <div className="text-[12.5px] text-ink-2 truncate">{b!.title || "Teammate"}</div>

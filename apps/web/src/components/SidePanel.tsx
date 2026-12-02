@@ -96,7 +96,7 @@ function ComputerTab({ bot, onOpen, viewing }: { bot: Bot; onOpen: () => void; v
           {on && !viewing && ready ? null : (
             <motion.div key="off" className="absolute inset-0 grid place-items-center text-center p-6 bg-surface" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <div className="px-4 py-3 text-ink">
-                <Gbot look={bot.look} seed={bot.id} size={36} mood={status?.state === "starting" ? "working" : "sleepy"} className="mx-auto" />
+                <Gbot look={bot.look} seed={bot.id} size={56} mood={status?.state === "starting" ? "working" : "sleepy"} className="mx-auto" />
                 <p className="text-[13px] mt-1.5 text-ink-2">
                   {status?.available === false ? "The computer image isn't built yet. Run make computer." :
                     status?.state === "starting" ? "Waking up…" :
@@ -424,7 +424,7 @@ function ComputerView({ bot, open, control, onClose }: {
       {open && (
         <motion.div className="fixed inset-0 z-50 bg-[#0E0B12]/90 backdrop-blur-sm flex flex-col" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={fade}>
           <div className="flex items-center gap-2 px-3 sm:px-4 h-14 text-white">
-            <Gbot look={bot.look} seed={bot.id} size={30} mood={holding ? "waiting" : "idle"} live className="shrink-0" />
+            <Gbot look={bot.look} seed={bot.id} size={38} mood={holding ? "waiting" : "idle"} live className="shrink-0" />
             <div className="font-semibold min-w-0 truncate text-[14px] sm:text-[15px]">
               {holding ? `You have control of ${bot.name}'s computer` : `Watching ${bot.name}'s computer`}
             </div>
