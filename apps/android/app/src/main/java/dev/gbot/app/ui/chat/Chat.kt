@@ -184,7 +184,7 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
             IconBtn("gear", if (bot != null) "Bot settings" else "Group settings", { nav.navigate(if (bot != null) R.bot(bot.id) else R.group(group!!.id)) })
         }
         Box(Modifier.weight(1f)) {
-            Transcript(key, bot, group, members, messages, error, onTakeover = { bot?.let { nav.navigate(R.computer(it.id, take = true)) } }, onWatch = { bot?.let { nav.navigate(R.computer(it.id)) } }, onLong = { actions = it })
+            Transcript(key, bot, group, members, messages, error, onTakeover = { nav.navigate(R.computer(it, take = true)) }, onWatch = { nav.navigate(R.computer(it)) }, onLong = { actions = it })
         }
         QueueStrip(key, s.queue[key].orEmpty())
         Box(Modifier.navigationBarsPadding()) {
@@ -258,7 +258,7 @@ private fun QueueStrip(key: ChatKey, items: List<QueueItem>) {
 }
 
 @Composable
-private fun Transcript(key: ChatKey, bot: Bot?, group: Group?, members: List<Bot>, messages: List<Message>?, error: String, onTakeover: () -> Unit, onWatch: () -> Unit, onLong: (Message) -> Unit) {
+private fun Transcript(key: ChatKey, bot: Bot?, group: Group?, members: List<Bot>, messages: List<Message>?, error: String, onTakeover: (String) -> Unit, onWatch: (String) -> Unit, onLong: (Message) -> Unit) {
     val app = GbotApp.instance
     val g = LocalG.current
     val s by app.store.state.collectAsState()
@@ -371,14 +371,14 @@ private fun Transcript(key: ChatKey, bot: Bot?, group: Group?, members: List<Bot
                     if (r.stamp != null) Text(r.stamp, style = T.tiny, color = g.ink3, modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp), textAlign = TextAlign.Center)
                     when {
                         m.role == "card" && m.kind == "ui" -> SurfaceRow(m, author, face)
-                        m.role == "card" -> if (author != null) Card(m, author, onTakeover, face)
+                        m.role == "card" -> if (author != null) Card(m, author, { onTakeover(author.id) }, face)
                         m.role == "event" && m.kind == "activity" -> Activity(m)
                         r.round?.isEmpty() == true -> Unit
                         r.round != null -> RoundCard(r.round, s.bots)
                         m.role == "event" && m.kind == "picture" -> PictureRow(m, author, face)
                         m.role == "event" && (m.kind == "ui" || m.kind == "results") -> SurfaceRow(m, author, face)
                         m.role == "event" && m.kind == "botmsg" -> Exchange(m, s.bots)
-                        m.role == "event" && m.kind == "browser" -> EventLine(m, author, onWatch, face)
+                        m.role == "event" && m.kind == "browser" -> EventLine(m, author, (author ?: bot)?.let { target -> { onWatch(target.id) } }, face)
                         m.role == "event" -> EventLine(m, author, face = face)
                         else -> Bubble(m, author, r.first, r.last, group != null, face, onLong)
                     }

@@ -2,10 +2,15 @@ package dev.gbot.app.local
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.util.Log
@@ -28,9 +33,12 @@ import kotlin.coroutines.resume
  */
 @SuppressLint("SetJavaScriptEnabled")
 class BrowserController(private val ctx: Context) {
+    private val appCtx = ctx.applicationContext ?: ctx
+    private val webCtx = MutableContextWrapper(appCtx)
     private val main = Handler(Looper.getMainLooper())
     private var web: WebView? = null
     private var page: CompletableDeferred<Unit>? = null
+    private var attachToken = 0
 
     /** The bot's visible hand: the cursor, ring and labels. Same file as on the computer. */
     private val fxJs: String by lazy {
@@ -55,18 +63,23 @@ class BrowserController(private val ctx: Context) {
 
     fun view(): WebView {
         web?.let { return it }
-        val w = WebView(ctx)
+        val w = WebView(webCtx)
         // Debug builds only: lets chrome://inspect (and adb) look inside the bot's browser.
-        if (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
+        if (appCtx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         // AndroidView won't size a view that has no layout params for us.
-        w.layoutParams = android.view.ViewGroup.LayoutParams(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        w.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
         )
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
         w.settings.useWideViewPort = true
         w.settings.loadWithOverviewMode = true
+        w.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        runCatching {
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        }
         w.settings.userAgentString = w.settings.userAgentString
             ?.replace("; wv", "") // some sites treat the WebView token as a bot
             ?.replace(Regex("Version/\\d+\\.\\d+ "), "")
@@ -105,8 +118,56 @@ class BrowserController(private val ctx: Context) {
                 return true
             }
         }
+        // Give an off-screen WebView a real viewport size before its first load
+        // so pages don't lay out for 0x0 and stay blank when attached later.
+        val dm = appCtx.resources.displayMetrics
+        val widthPx = dm.widthPixels.coerceAtLeast(360)
+        val heightPx = dm.heightPixels.coerceAtLeast(640)
+        w.measure(
+            View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY),
+        )
+        w.layout(0, 0, widthPx, heightPx)
         web = w
         return w
+    }
+
+    /**
+     * Attach the bot's WebView to an Activity-hosted container, detaching any
+     * prior parent first and waking Chromium's compositor so a page loaded
+     * off-screen paints immediately.
+     */
+    fun attach(hostCtx: Context): Pair<WebView, Int> {
+        val w = view()
+        (w.parent as? ViewGroup)?.removeView(w)
+        webCtx.baseContext = hostCtx
+        w.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        w.onResume()
+        w.resumeTimers()
+        w.post {
+            if (w === web) {
+                w.requestLayout()
+                w.invalidate()
+                if (url.value.isNotBlank()) {
+                    w.evaluateJavascript("window.dispatchEvent(new Event('resize'))", null)
+                }
+            }
+        }
+        return w to ++attachToken
+    }
+
+    /**
+     * Detach from the screen without destroying the page, and drop the
+     * Activity reference. Guarded by [token] so an exiting transition can't
+     * detach a WebView that a newly-entered screen already re-attached.
+     */
+    fun detach(w: WebView, token: Int) {
+        if (w !== web || token != attachToken) return
+        (w.parent as? ViewGroup)?.removeView(w)
+        webCtx.baseContext = appCtx
     }
 
     @Volatile private var closed = false
@@ -131,8 +192,12 @@ class BrowserController(private val ctx: Context) {
     private fun checkOpen() = check(!closed) { "This bot's browser was closed." }
 
     fun destroy() {
-        web?.destroy()
+        web?.let { w ->
+            (w.parent as? ViewGroup)?.removeView(w)
+            w.destroy()
+        }
         web = null
+        webCtx.baseContext = appCtx
         url.value = ""
         title.value = ""
         loading.value = false
@@ -143,6 +208,8 @@ class BrowserController(private val ctx: Context) {
         ensure()
         val target = normalize(raw)
         error.value = null
+        url.value = target
+        loading.value = true
         Log.i("gbot-browser", "open $target")
         val done = CompletableDeferred<Unit>()
         page = done

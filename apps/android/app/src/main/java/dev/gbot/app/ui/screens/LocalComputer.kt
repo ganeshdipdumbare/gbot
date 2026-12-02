@@ -30,6 +30,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,7 +124,22 @@ fun LocalComputerScreen(nav: NavHostController, id: String) {
             Modifier.fillMaxWidth().aspectRatio(1.6f).padding(start = 16.dp, end = 16.dp, top = 12.dp)
         }
         ScreenFrame(frame) {
-            AndroidView(factory = { browser.view() }, modifier = Modifier.fillMaxSize())
+            key(bot.id) {
+                var attachToken by remember { mutableIntStateOf(0) }
+                AndroidView(
+                    factory = { hostCtx ->
+                        val (w, token) = browser.attach(hostCtx)
+                        attachToken = token
+                        w
+                    },
+                    update = { w ->
+                        w.requestLayout()
+                        w.invalidate()
+                    },
+                    onRelease = { w -> browser.detach(w, attachToken) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
 
             if (url.isBlank() || error != null) {
                 // Opaque: g.surface is a 6% tint, and the blank white WebView
