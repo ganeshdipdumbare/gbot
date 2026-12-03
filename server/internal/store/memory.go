@@ -71,7 +71,9 @@ func (m *Memory) Put(ctx context.Context, key, value string) error {
 	return err
 }
 
-// PutVerified saves a provenance-checked note derived from the owner's own words.
+// PutVerified saves a structured note with area/expires/provenance. Pass
+// VerifiedOwner=true only when the value is grounded in the owner's words;
+// paraphrased notes keep VerifiedOwner=false so recall still taints.
 func (m *Memory) PutVerified(ctx context.Context, ns string, n MemoryNote) error {
 	area := NormalizeMemoryArea(n.Area)
 	status := strings.ToLower(strings.TrimSpace(n.Status))
@@ -86,12 +88,12 @@ func (m *Memory) PutVerified(ctx context.Context, ns string, n MemoryNote) error
 		msgID = &id
 	}
 	_, err := m.DB.Exec(ctx, `INSERT INTO agent_memory(ns, key, value, area, status, source_quote, source_message_id, expires_at, verified_owner)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,true)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		ON CONFLICT (ns, key) DO UPDATE SET
 			value=EXCLUDED.value, area=EXCLUDED.area, status=EXCLUDED.status,
 			source_quote=EXCLUDED.source_quote, source_message_id=EXCLUDED.source_message_id,
-			expires_at=EXCLUDED.expires_at, verified_owner=true, updated_at=now()`,
-		ns, n.Key, n.Value, area, status, n.SourceQuote, msgID, n.ExpiresAt)
+			expires_at=EXCLUDED.expires_at, verified_owner=EXCLUDED.verified_owner, updated_at=now()`,
+		ns, n.Key, n.Value, area, status, n.SourceQuote, msgID, n.ExpiresAt, n.VerifiedOwner)
 	return err
 }
 

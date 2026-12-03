@@ -67,6 +67,8 @@ type runCtx struct {
 	model          string
 	taskCheckinUSD float64
 	runCostUSD     float64
+	runInTokens    int
+	runOutTokens   int
 }
 
 type source struct {

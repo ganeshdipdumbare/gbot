@@ -53,7 +53,9 @@ func EstimateCost(model string, inputTokens, outputTokens int) (float64, bool) {
 		return 0, false
 	}
 	// Local / offline / mock providers are never billed per token.
-	for _, localPrefix := range []string{"ollama:", "ollama/", "local:", "local/", "mock:", "codex:"} {
+	// Note: ChatGPT-plan Codex uses an account prefix (mp…:model), not "codex:".
+	// Runtime.estimateCost looks up the provider kind and skips pricing those.
+	for _, localPrefix := range []string{"ollama:", "ollama/", "local:", "local/", "mock:", "mockscript:", "codex:"} {
 		if strings.HasPrefix(m, localPrefix) {
 			return 0, false
 		}

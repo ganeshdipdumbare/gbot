@@ -15,15 +15,11 @@ import (
 const intentCheckTimeout = 15 * time.Second
 
 // intentCheckAllowed lists the only tainted mutating tools eligible for
-// contract-scoped auto-approval. Freeform text tools (browser_type, MCP writes)
-// and high-risk tools (vault_type, computer_shell, routine_*, bot_*,
-// browser_navigate, task_contract) always pause for explicit user approval
-// so untrusted arguments can never reach the permission checker.
-var intentCheckAllowed = map[string]bool{
-	"browser_click": true,
-	"browser_check": true,
-	"browser_press": true,
-}
+// contract-scoped auto-approval. Browser clicks/checks/presses are NOT
+// included: without element labels the checker cannot distinguish "Next"
+// from "Pay" or "Delete", so those always pause for a card. Freeform text
+// tools (browser_type, MCP writes) and high-risk tools likewise always ask.
+var intentCheckAllowed = map[string]bool{}
 
 type intentVerdict struct {
 	Allow  bool   `json:"allow"`

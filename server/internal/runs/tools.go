@@ -735,28 +735,26 @@ func (r *Runtime) runTools(ctx context.Context, j *Job) []kritrim.Tool {
 					exp = &t
 				}
 				ns := threadID(b, j.user())
-				if !grounded {
-					// Paraphrased notes in untainted runs are saved unverified so
-					// recall still taints later runs unless confirmed by the owner.
-					if err := r.mem.Put(store.WithScope(ctx, ns), key, val); err != nil {
-						return "", err
-					}
-					return fmt.Sprintf("Saved unverified note %s/%s.", store.NormalizeMemoryArea(in.Area), key), nil
-				}
+				area := store.NormalizeMemoryArea(in.Area)
 				err = r.mem.PutVerified(ctx, ns, store.MemoryNote{
 					Key:             key,
 					Value:           val,
-					Area:            store.NormalizeMemoryArea(in.Area),
+					Area:            area,
 					Status:          "stated",
 					SourceQuote:     strings.TrimSpace(in.Quote),
 					SourceMessageID: msgID,
 					ExpiresAt:       exp,
-					VerifiedOwner:   true,
+					// Paraphrased notes keep area/expires but stay unverified so
+					// recall still taints later runs unless confirmed by the owner.
+					VerifiedOwner: grounded,
 				})
 				if err != nil {
 					return "", err
 				}
-				return fmt.Sprintf("Saved verified note %s/%s.", store.NormalizeMemoryArea(in.Area), key), nil
+				if grounded {
+					return fmt.Sprintf("Saved verified note %s/%s.", area, key), nil
+				}
+				return fmt.Sprintf("Saved unverified note %s/%s.", area, key), nil
 			}))
 	}
 

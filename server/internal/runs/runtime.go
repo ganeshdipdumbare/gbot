@@ -211,7 +211,7 @@ func (r *Runtime) build(model string) (*kritrim.Agent, error) {
 					limit, spent := rc.taskCheckinUSD, rc.runCostUSD
 					rc.mu.Unlock()
 					if limit > 0 && spent >= limit {
-						return fmt.Errorf("task check-in limit of $%.2f reached ($%.2f spent in this run). Reply to continue or adjust your limit in Settings → Usage", limit, spent)
+						return &taskCheckinError{Limit: limit, Spent: spent}
 					}
 				}
 				if e.Request != nil {
@@ -221,11 +221,13 @@ func (r *Runtime) build(model string) (*kritrim.Agent, error) {
 			},
 			AfterModel: func(ctx context.Context, e *kritrim.ModelEvent) {
 				if rc := runFrom(ctx); rc != nil && e.Response != nil {
-					if cost, ok := models.EstimateCost(rc.model, e.Response.Usage.In, e.Response.Usage.Out); ok && cost > 0 {
-						rc.mu.Lock()
-						rc.runCostUSD += cost
-						rc.mu.Unlock()
-					}
+					in, out := e.Response.Usage.In, e.Response.Usage.Out
+					cost, _ := r.estimateCost(rc.model, in, out)
+					rc.mu.Lock()
+					rc.runInTokens += in
+					rc.runOutTokens += out
+					rc.runCostUSD += cost
+					rc.mu.Unlock()
 				}
 			},
 			BeforeTool: r.beforeTool,
@@ -606,7 +608,7 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 	j.model = model
 	// Load account spending limits; enforce monthly cap before calling a priced model.
 	limits, _ := r.store.GetUsageLimits(bg, req.ID)
-	if _, priced := models.EstimateCost(model, 1, 1); priced {
+	if _, priced := r.estimateCost(model, 1, 1); priced {
 		if limits.MonthlyLimitUSD != nil && *limits.MonthlyLimitUSD > 0 {
 			if spent, err := r.store.MonthlySpend(bg, req.ID, time.Now()); err == nil && spent >= *limits.MonthlyLimitUSD {
 				msg := fmt.Sprintf("Monthly spending limit of $%.2f reached ($%.2f spent this month). Raise or remove your limit in Settings → Usage to continue.", *limits.MonthlyLimitUSD, spent)
@@ -876,26 +878,36 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 	mu.Unlock()
 
 	tokens := 0
+	rc.mu.Lock()
+	runIn, runOut, runCost := rc.runInTokens, rc.runOutTokens, rc.runCostUSD
+	rc.mu.Unlock()
 	if res != nil {
 		tokens = res.Usage.Total()
-		costUSD, _ := models.EstimateCost(model, res.Usage.In, res.Usage.Out)
-		if tokens > 0 || costUSD > 0 {
-			src := j.Trigger
-			if src == "" {
-				src = "chat"
-			}
-			_ = r.store.RecordUsage(bg, store.UsageRecord{
-				UserID:       req.ID,
-				BotID:        b.ID,
-				RoutineID:    j.RoutineID,
-				RunID:        runID,
-				Model:        model,
-				InputTokens:  res.Usage.In,
-				OutputTokens: res.Usage.Out,
-				CostUSD:      costUSD,
-				Source:       src,
-			})
+		if runIn == 0 && runOut == 0 {
+			runIn, runOut = res.Usage.In, res.Usage.Out
 		}
+		if runCost == 0 {
+			runCost, _ = r.estimateCost(model, runIn, runOut)
+		}
+	} else {
+		tokens = runIn + runOut
+	}
+	if tokens > 0 || runCost > 0 {
+		src := j.Trigger
+		if src == "" {
+			src = "chat"
+		}
+		_ = r.store.RecordUsage(bg, store.UsageRecord{
+			UserID:       req.ID,
+			BotID:        b.ID,
+			RoutineID:    j.RoutineID,
+			RunID:        runID,
+			Model:        model,
+			InputTokens:  runIn,
+			OutputTokens: runOut,
+			CostUSD:      runCost,
+			Source:       src,
+		})
 	}
 	r.rounds.addTokens(j.Root, tokens)
 	switch {
@@ -905,6 +917,13 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 		outcome = b.Name + " was stopped before replying."
 		r.event(c, b, "Stopped", map[string]any{"kind": "stopped"})
 		r.setPresence(c, b, Presence{State: "idle"})
+	case errors.Is(err, ErrTaskCheckin):
+		msg := err.Error()
+		qStatus, qErr = "paused", msg
+		_ = r.store.FinishRun(bg, runID, "paused", msg, tokens)
+		status, outcome = "needs_you", b.Name+" paused at the spend check-in."
+		r.event(c, b, msg, map[string]any{"kind": "checkin", "spentUsd": runCost})
+		r.setPresence(c, b, Presence{State: "waiting", Detail: "Spend check-in"})
 	case err != nil:
 		qStatus, qErr = "error", r.redact(err.Error())
 		_ = r.store.FinishRun(bg, runID, "error", r.redact(err.Error()), tokens)

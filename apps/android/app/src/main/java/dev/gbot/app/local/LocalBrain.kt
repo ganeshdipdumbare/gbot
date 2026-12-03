@@ -1026,6 +1026,9 @@ class LocalBrain(
                 stage("Waiting for the browser")
                 engine.aside { lock.lock() }
             }
+            // Reset only after this run holds the window so overlapping runs
+            // of the same bot cannot wipe each other's PageDiffer cache.
+            tools.browserResetDiff()
             rs.browserLock = lock
         }
         if (onComputer && !rs.onComputer) {
