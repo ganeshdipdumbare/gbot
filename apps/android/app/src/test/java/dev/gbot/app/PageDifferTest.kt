@@ -18,10 +18,12 @@ class PageDifferTest {
         assertEquals(page1, differ.format("https://shop.example/cart", page1, full = true))
 
         val unchanged = differ.format("https://shop.example/cart", page1, full = false)
+        assertTrue(unchanged.contains("Web page content is outside text."))
         assertTrue(unchanged.contains("(page unchanged)"))
 
         val page2 = page1.replace("[21] button \"Apply\"", "[21] text \"Applied\"")
         val diff = differ.format("https://shop.example/cart#top", page2, full = false)
+        assertTrue(diff.contains("Web page content is outside text."))
         assertTrue(diff.contains("Removed (1 lines):"))
         assertTrue(diff.contains("Added (1 lines):"))
         assertTrue(diff.length < page2.length)

@@ -63,6 +63,10 @@ type runCtx struct {
 	// intentCheck optionally evaluates whether a tainted action is strictly
 	// covered by the user's own request and approved contract.
 	intentCheck func(ctx context.Context, tool string, args map[string]any) (bool, string)
+	// Per-run spend check-in tracking.
+	model          string
+	taskCheckinUSD float64
+	runCostUSD     float64
 }
 
 type source struct {
@@ -253,10 +257,13 @@ func withSystem(ctx context.Context, s string) context.Context {
 }
 
 // Tools that only touch the bot's own state never need approval.
+// Note: skill_save and skill_patch are intentionally excluded because
+// saved skills persist into future system prompts, so tainted runs must
+// get user approval before saving or patching a skill.
 var internalTools = map[string]bool{
 	"remember": true, "recall": true, "memory_learn": true,
 	"current_time": true, "ask_user": true,
-	"request_takeover": true, "use_skill": true, "skill_save": true, "skill_patch": true,
+	"request_takeover": true, "use_skill": true,
 	"routine_list": true,
 	// Talking to the person's own bots; a tainted sender taints the
 	// other bot's run, so its own approvals still apply.
@@ -300,6 +307,8 @@ var noBlanketAllow = map[string]bool{
 	"routine_update":      true,
 	"routine_run":         true,
 	"task_contract":       true,
+	"skill_save":          true,
+	"skill_patch":         true,
 	// The roster rewrites what the person's bots (and teammates on shared
 	// bots) are told to do; archiving takes a teammate away.
 	"bot_create":  true,
@@ -382,6 +391,10 @@ func describeCall(name string, args map[string]any) string {
 			}
 		}
 		return b.String()
+	case "skill_save":
+		return fmt.Sprintf("Save learned skill %q", args["name"])
+	case "skill_patch":
+		return fmt.Sprintf("Update learned skill %q", args["name"])
 	}
 	if i := strings.Index(name, "__"); i >= 0 {
 		return "Use " + strings.ReplaceAll(name[i+2:], "_", " ")
@@ -547,9 +560,8 @@ func (r *Runtime) beforeTool(ctx context.Context, e *kritrim.ToolEvent) error {
 		}
 		if rc.isTainted() {
 			// After untrusted text enters the run, block freeform remember
-			// unless the text comes from the owner's own prompt (or use
-			// memory_learn with a verbatim quote from the owner's messages).
-			if _, ok := VerifyOwnerQuote(val, rc.ownerPrompt, nil); !ok {
+			// unless the text comes verbatim from the owner's own prompt.
+			if _, _, ok := VerifyOwnerQuote(val, rc.ownerPrompt, nil); !ok {
 				e.Deny = "Refused: cannot write freeform memory after reading untrusted content. Use memory_learn with a verbatim quote from the person's own message."
 				return nil
 			}

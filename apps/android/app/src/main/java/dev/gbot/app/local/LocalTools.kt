@@ -120,6 +120,10 @@ fun choiceLines(raw: String, max: Int): List<String> {
     /** Links the person wrote in their message: web_fetch may read these. */
     knownUrls: Set<String> = emptySet(),
 ) {
+    init {
+        browser.resetDiff()
+    }
+
     /**
      * Needle's lookup for this request, by tool and arguments: handed to the
      * model's first identical call, and dropped once any other tool runs.

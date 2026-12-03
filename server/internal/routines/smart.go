@@ -113,6 +113,9 @@ func CheckURLChanged(ctx context.Context, client *http.Client, rawURL, lastETag,
 	if resp.StatusCode == http.StatusNotModified {
 		return false, lastETag, lastHash, nil
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return true, lastETag, lastHash, fmt.Errorf("precheck returned HTTP %d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, precheckMaxBytes))
 	if err != nil {
 		return true, lastETag, lastHash, err

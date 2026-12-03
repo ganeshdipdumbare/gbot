@@ -26,6 +26,9 @@ func TestPageDifferSameDocument(t *testing.T) {
 	if !strings.Contains(outSame, "(page unchanged)") {
 		t.Fatalf("expected unchanged notice, got %q", outSame)
 	}
+	if !strings.Contains(outSame, "Web page content is outside text") {
+		t.Fatalf("expected untrusted-content reminder, got %q", outSame)
+	}
 	if !strings.Contains(outSame, "Source: Checkout — https://shop.example/cart") {
 		t.Fatalf("expected Source line preserved, got %q", outSame)
 	}

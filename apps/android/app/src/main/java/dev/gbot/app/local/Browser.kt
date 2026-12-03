@@ -56,6 +56,11 @@ class BrowserController(private val ctx: Context) {
     /** Diffs same-document snapshots so follow-up steps don't repeat unchanged lines. */
     private val differ = PageDiffer()
 
+    /** Clears the cached snapshot at the start of a new run. */
+    fun resetDiff() {
+        differ.reset()
+    }
+
     val url = MutableStateFlow("")
     val title = MutableStateFlow("")
     val loading = MutableStateFlow(false)

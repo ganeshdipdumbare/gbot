@@ -713,9 +713,18 @@ func (r *Runtime) runTools(ctx context.Context, j *Job) []kritrim.Tool {
 				if j.Trigger == "chat" || j.Trigger == "" {
 					ownerPrompt = j.Prompt
 				}
-				msgID, ok := VerifyOwnerQuote(in.Quote, ownerPrompt, msgs)
+				msgID, matchedText, ok := VerifyOwnerQuote(in.Quote, ownerPrompt, msgs)
 				if !ok {
-					return "", errors.New("refused: quote was not found verbatim in the person's own messages")
+					return "", errors.New("refused: quote (at least 8 characters) was not found verbatim in the person's own messages")
+				}
+				// Ensure the saved value itself is grounded in the matched owner
+				// message; otherwise a tainted run could pair a trivial owner
+				// quote with an attacker-invented value.
+				grounded := ValueGroundedIn(val, matchedText)
+				if !grounded {
+					if rc := runFrom(ctx); rc != nil && rc.isTainted() {
+						return "", errors.New("refused: after reading outside content, memory_learn value must come verbatim from the person's own message")
+					}
 				}
 				var exp *time.Time
 				if s := strings.TrimSpace(in.ExpiresAt); s != "" {
@@ -726,6 +735,14 @@ func (r *Runtime) runTools(ctx context.Context, j *Job) []kritrim.Tool {
 					exp = &t
 				}
 				ns := threadID(b, j.user())
+				if !grounded {
+					// Paraphrased notes in untainted runs are saved unverified so
+					// recall still taints later runs unless confirmed by the owner.
+					if err := r.mem.Put(store.WithScope(ctx, ns), key, val); err != nil {
+						return "", err
+					}
+					return fmt.Sprintf("Saved unverified note %s/%s.", store.NormalizeMemoryArea(in.Area), key), nil
+				}
 				err = r.mem.PutVerified(ctx, ns, store.MemoryNote{
 					Key:             key,
 					Value:           val,
@@ -778,8 +795,8 @@ func (r *Runtime) runTools(ctx context.Context, j *Job) []kritrim.Tool {
 			return fmt.Sprintf("Saved learned skill %q.", sk.Name), nil
 		}
 		tools = append(tools,
-			kritrim.NewTool("skill_save", "Save a reusable step-by-step procedure after completing a multi-step or tricky flow. Use placeholders like <order number> instead of personal data, and never include secrets.", saveLearned),
-			kritrim.NewTool("skill_patch", "Update an existing learned skill when a website or app flow changed. Fails if the owner manually edited the skill.", saveLearned),
+			kritrim.Risky(kritrim.NewTool("skill_save", "Save a reusable step-by-step procedure after completing a multi-step or tricky flow. Use placeholders like <order number> instead of personal data, and never include secrets.", saveLearned)),
+			kritrim.Risky(kritrim.NewTool("skill_patch", "Update an existing learned skill when a website or app flow changed. Fails if the owner manually edited the skill.", saveLearned)),
 		)
 	}
 	return tools

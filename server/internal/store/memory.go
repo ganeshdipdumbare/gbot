@@ -63,8 +63,11 @@ func (m *Memory) ns(ctx context.Context) string {
 }
 
 func (m *Memory) Put(ctx context.Context, key, value string) error {
-	_, err := m.DB.Exec(ctx, `INSERT INTO agent_memory(ns, key, value, status, verified_owner) VALUES($1,$2,$3,'stated',false)
-		ON CONFLICT (ns, key) DO UPDATE SET value=EXCLUDED.value, status='stated', updated_at=now()`, m.ns(ctx), key, value)
+	_, err := m.DB.Exec(ctx, `INSERT INTO agent_memory(ns, key, value, status, verified_owner, source_quote, source_message_id)
+		VALUES($1,$2,$3,'stated',false,'',NULL)
+		ON CONFLICT (ns, key) DO UPDATE SET
+			value=EXCLUDED.value, status='stated', verified_owner=false,
+			source_quote='', source_message_id=NULL, updated_at=now()`, m.ns(ctx), key, value)
 	return err
 }
 

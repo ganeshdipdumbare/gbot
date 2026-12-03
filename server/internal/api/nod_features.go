@@ -136,7 +136,7 @@ func (s *Server) setQuietHours(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, store.QuietHours{Start: body.Start, End: body.End, Timezone: tz})
 }
 
-func botMemoryNS(botID, userID string) string { return botID + ":" + userID }
+func botMemoryNS(b *store.Bot, userID string) string { return runs.MemoryNamespace(b, userID) }
 
 func (s *Server) listBotMemory(w http.ResponseWriter, r *http.Request) {
 	b := s.bot(w, r)
@@ -144,7 +144,7 @@ func (s *Server) listBotMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mem := store.NewMemory(s.Store)
-	notes, err := mem.ListNotes(r.Context(), botMemoryNS(b.ID, userFrom(r).ID))
+	notes, err := mem.ListNotes(r.Context(), botMemoryNS(b, userFrom(r).ID))
 	if err != nil {
 		writeErr(w, 500, "could not load memory")
 		return
@@ -193,7 +193,7 @@ func (s *Server) addBotMemory(w http.ResponseWriter, r *http.Request) {
 		VerifiedOwner: true,
 	}
 	mem := store.NewMemory(s.Store)
-	if err := mem.PutVerified(r.Context(), botMemoryNS(b.ID, userFrom(r).ID), note); err != nil {
+	if err := mem.PutVerified(r.Context(), botMemoryNS(b, userFrom(r).ID), note); err != nil {
 		writeErr(w, 500, "could not save memory note")
 		return
 	}
@@ -233,7 +233,7 @@ func (s *Server) updateBotMemory(w http.ResponseWriter, r *http.Request) {
 		exp = &t
 	}
 	mem := store.NewMemory(s.Store)
-	updated, err := mem.UpdateNote(r.Context(), botMemoryNS(b.ID, userFrom(r).ID), key, body.Value, body.Area, body.Status, exp)
+	updated, err := mem.UpdateNote(r.Context(), botMemoryNS(b, userFrom(r).ID), key, body.Value, body.Area, body.Status, exp)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, 404, "note not found")
@@ -256,7 +256,7 @@ func (s *Server) deleteBotMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mem := store.NewMemory(s.Store)
-	if err := mem.DeleteNote(r.Context(), botMemoryNS(b.ID, userFrom(r).ID), key); err != nil {
+	if err := mem.DeleteNote(r.Context(), botMemoryNS(b, userFrom(r).ID), key); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, 404, "note not found")
 			return

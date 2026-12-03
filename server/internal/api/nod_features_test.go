@@ -107,14 +107,40 @@ func TestNodFeaturesAPI(t *testing.T) {
 		t.Fatalf("expected 400 for card number in memory, got %d", code)
 	}
 
-	// Accepts valid note, lists it, archives it, deletes it.
+	// Accepts valid note, verifies it lands in the exact runtime memory namespace,
+	// verifies Put resets verified_owner on conflict, then archives and deletes it.
 	if code := c.do("POST", "/api/bots/"+botID+"/memory", map[string]string{
 		"key": "invoice_contact", "value": "Anna handles invoices", "area": "people",
 	}, nil); code != 201 {
 		t.Fatalf("add memory: %d", code)
 	}
+	botObj, err := st.GetBotAnySpace(ctx, botID)
+	if err != nil {
+		t.Fatalf("get bot: %v", err)
+	}
+	runtimeNS := runs.MemoryNamespace(botObj, me.ID)
+	mem := store.NewMemory(st)
+	if got, ok := mem.Get(store.WithScope(ctx, runtimeNS), "invoice_contact"); !ok || got != "Anna handles invoices" {
+		t.Fatalf("API memory note not visible in runtime namespace %q: ok=%v got=%q", runtimeNS, ok, got)
+	}
+	if mem.HasUnverifiedNotes(ctx, runtimeNS) {
+		t.Fatal("verified API note should not mark namespace unverified")
+	}
+	// Overwriting via Put must clear verified_owner so recall taints again.
+	if err := mem.Put(store.WithScope(ctx, runtimeNS), "invoice_contact", "Unverified overwrite"); err != nil {
+		t.Fatalf("put overwrite: %v", err)
+	}
+	if !mem.HasUnverifiedNotes(ctx, runtimeNS) {
+		t.Fatal("Put overwrite must reset verified_owner to false")
+	}
+	// Restore verified state via API PATCH.
 	var memList struct {
 		Notes []store.MemoryNote `json:"notes"`
+	}
+	if code := c.do("PATCH", "/api/bots/"+botID+"/memory/invoice_contact", map[string]string{
+		"value": "Anna handles invoices", "status": "stated",
+	}, nil); code != 200 {
+		t.Fatalf("patch memory: %d", code)
 	}
 	if code := c.do("GET", "/api/bots/"+botID+"/memory", nil, &memList); code != 200 || len(memList.Notes) != 1 || !memList.Notes[0].VerifiedOwner {
 		t.Fatalf("list memory: %d %+v", code, memList)

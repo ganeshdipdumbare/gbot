@@ -38,7 +38,7 @@ func TestLateRunNotice(t *testing.T) {
 		t.Fatalf("expected no notice within 10m, got %q", got)
 	}
 
-	// 3 hours late: 2 intermediate hourly runs skipped (9:00, 10:00).
+	// 3 hours late: 3 intermediate hourly runs skipped (9:00, 10:00, 11:00).
 	got := LateRunNotice(r, due.Add(3*time.Hour+5*time.Minute))
 	if !strings.Contains(got, "ran late") || !strings.Contains(got, "3 earlier run(s) skipped") {
 		t.Fatalf("unexpected late notice: %q", got)
@@ -81,5 +81,20 @@ func TestCheckURLChanged(t *testing.T) {
 	changed, _, _, err = CheckURLChanged(context.Background(), srv.Client(), srv.URL, `"v1"`, gotHash)
 	if err != nil || !changed {
 		t.Fatalf("expected changed when price updated: changed=%v err=%v", changed, err)
+	}
+
+	// Redirects (3xx) and errors (4xx/5xx) must return an error and never be
+	// cached as "unchanged".
+	for _, code := range []int{http.StatusMovedPermanently, http.StatusInternalServerError} {
+		errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", "https://example.com/new")
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte("moved or error"))
+		}))
+		ch, _, _, err := CheckURLChanged(context.Background(), errSrv.Client(), errSrv.URL, "", "")
+		errSrv.Close()
+		if err == nil || !ch {
+			t.Fatalf("status %d: expected error and changed=true, got changed=%v err=%v", code, ch, err)
+		}
 	}
 }

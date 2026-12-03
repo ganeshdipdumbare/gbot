@@ -45,17 +45,29 @@ var knownPrices = []struct {
 
 // EstimateCost returns the estimated API cost in USD for a model call, and
 // whether the model has a known price. Unpriced/local models return (0, false).
+// Model IDs in gbot have the form "provider:model" (e.g. "anthropic:claude-sonnet-4",
+// "openai:gpt-4o", "ollama:lfm3-omni:latest") or "provider/model".
 func EstimateCost(model string, inputTokens, outputTokens int) (float64, bool) {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if m == "" {
 		return 0, false
 	}
-	// Strip provider prefix (e.g. "anthropic/claude-...", "openai/gpt-...", "provider:<uuid>/...").
+	// Local / offline / mock providers are never billed per token.
+	for _, localPrefix := range []string{"ollama:", "ollama/", "local:", "local/", "mock:", "codex:"} {
+		if strings.HasPrefix(m, localPrefix) {
+			return 0, false
+		}
+	}
+	// Strip gbot's "provider:" prefix (e.g. "anthropic:claude-sonnet-4", "<uuid>:gpt-4o").
+	if i := strings.Index(m, ":"); i >= 0 {
+		m = m[i+1:]
+	}
+	// Strip router/vendor path prefixes (e.g. "openai/gpt-4o", "anthropic/claude-sonnet-4").
 	if i := strings.LastIndex(m, "/"); i >= 0 {
 		m = m[i+1:]
 	}
-	if i := strings.LastIndex(m, ":"); i >= 0 && !strings.HasPrefix(m, "gpt-") {
-		// Ollama tags like "lfm3-omni:latest" are local and unpriced.
+	// Remaining ":tag" (like Ollama "llama3:8b") is a local tag, not a cloud model.
+	if strings.Contains(m, ":") {
 		return 0, false
 	}
 	for _, entry := range knownPrices {

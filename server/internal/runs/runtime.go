@@ -206,10 +206,27 @@ func (r *Runtime) build(model string) (*kritrim.Agent, error) {
 			// old tool answers are shortened on every step, and the
 			// summary of dropped turns is written in the background.
 			BeforeModel: func(ctx context.Context, e *kritrim.ModelEvent) error {
+				if rc := runFrom(ctx); rc != nil {
+					rc.mu.Lock()
+					limit, spent := rc.taskCheckinUSD, rc.runCostUSD
+					rc.mu.Unlock()
+					if limit > 0 && spent >= limit {
+						return fmt.Errorf("task check-in limit of $%.2f reached ($%.2f spent in this run). Reply to continue or adjust your limit in Settings → Usage", limit, spent)
+					}
+				}
 				if e.Request != nil {
 					r.fitContext(ctx, m, e.Request)
 				}
 				return r.beforeModel(ctx, e)
+			},
+			AfterModel: func(ctx context.Context, e *kritrim.ModelEvent) {
+				if rc := runFrom(ctx); rc != nil && e.Response != nil {
+					if cost, ok := models.EstimateCost(rc.model, e.Response.Usage.In, e.Response.Usage.Out); ok && cost > 0 {
+						rc.mu.Lock()
+						rc.runCostUSD += cost
+						rc.mu.Unlock()
+					}
+				}
 			},
 			BeforeTool: r.beforeTool,
 			AfterTool:  r.afterTool,
@@ -328,6 +345,11 @@ func threadID(b *store.Bot, user string) string {
 		return "bot:" + b.ID
 	}
 	return "bot:" + b.ID + ":" + user
+}
+
+// MemoryNamespace returns the agent_memory namespace used for b and user.
+func MemoryNamespace(b *store.Bot, user string) string {
+	return threadID(b, user)
 }
 
 // chat publishes an event to the one person a chat belongs to.
@@ -582,9 +604,10 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 		return
 	}
 	j.model = model
-	// Enforce monthly API spending cap before calling a priced model.
+	// Load account spending limits; enforce monthly cap before calling a priced model.
+	limits, _ := r.store.GetUsageLimits(bg, req.ID)
 	if _, priced := models.EstimateCost(model, 1, 1); priced {
-		if limits, err := r.store.GetUsageLimits(bg, req.ID); err == nil && limits.MonthlyLimitUSD != nil && *limits.MonthlyLimitUSD > 0 {
+		if limits.MonthlyLimitUSD != nil && *limits.MonthlyLimitUSD > 0 {
 			if spent, err := r.store.MonthlySpend(bg, req.ID, time.Now()); err == nil && spent >= *limits.MonthlyLimitUSD {
 				msg := fmt.Sprintf("Monthly spending limit of $%.2f reached ($%.2f spent this month). Raise or remove your limit in Settings → Usage to continue.", *limits.MonthlyLimitUSD, spent)
 				qErr = msg
@@ -625,7 +648,10 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 		}
 	}
 	rc := &runCtx{botID: b.ID, userID: req.ID, mode: req.ApprovalMode, allow: map[string]bool{}, block: map[string]bool{},
-		mcpPrefix: r.mcpPrefixes(req.ID), tainted: j.Untrusted}
+		mcpPrefix: r.mcpPrefixes(req.ID), tainted: j.Untrusted, model: model}
+	if limits.TaskCheckinUSD != nil && *limits.TaskCheckinUSD > 0 {
+		rc.taskCheckinUSD = *limits.TaskCheckinUSD
+	}
 	if !j.Untrusted && (j.Trigger == "" || j.Trigger == "chat" || j.Trigger == "group") {
 		rc.ownerPrompt = j.Prompt
 		rc.intentCheck = r.buildIntentChecker(model, rc)

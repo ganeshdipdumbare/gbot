@@ -108,22 +108,34 @@ func normalizeQuote(s string) string {
 
 // VerifyOwnerQuote checks that quote appears verbatim (up to whitespace/case)
 // inside one of the owner's own messages (or the current owner prompt).
-// It returns the matching message ID (empty if matched only in currentPrompt).
-func VerifyOwnerQuote(quote, currentPrompt string, ownerMsgs []store.OwnerMessage) (string, bool) {
+// It requires at least 8 normalized characters and returns the matching
+// message ID and full message text so callers can also verify note values.
+func VerifyOwnerQuote(quote, currentPrompt string, ownerMsgs []store.OwnerMessage) (msgID, matchedText string, ok bool) {
 	q := normalizeQuote(quote)
-	if len(q) < 4 {
-		return "", false
+	if len(q) < 8 {
+		return "", "", false
 	}
 	for _, m := range ownerMsgs {
 		if ContainsSecret(m.Text) {
 			continue
 		}
 		if strings.Contains(normalizeQuote(m.Text), q) {
-			return m.ID, true
+			return m.ID, m.Text, true
 		}
 	}
 	if currentPrompt != "" && !ContainsSecret(currentPrompt) && strings.Contains(normalizeQuote(currentPrompt), q) {
-		return "", true
+		return "", currentPrompt, true
 	}
-	return "", false
+	return "", "", false
+}
+
+// ValueGroundedIn reports whether value appears verbatim (up to whitespace/case)
+// inside ownerText, preventing an injected model from pairing a trivial owner
+// quote with an attacker-written memory value.
+func ValueGroundedIn(value, ownerText string) bool {
+	v := normalizeQuote(value)
+	if len(v) < 4 {
+		return false
+	}
+	return strings.Contains(normalizeQuote(ownerText), v)
 }

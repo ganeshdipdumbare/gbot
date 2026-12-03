@@ -928,6 +928,7 @@ function UsageSection() {
   const [checkin, setCheckin] = useState("");
   const [qh, setQh] = useState<QuietHours>({ quietStart: null, quietEnd: null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" });
   const [saved, setSaved] = useState("");
+  const [err, setErr] = useState("");
 
   useEffect(() => {
     api.usage().then((u) => {
@@ -939,18 +940,36 @@ function UsageSection() {
   }, []);
 
   const saveLimits = async () => {
+    setErr("");
+    setSaved("");
     const monthlyLimitUsd = limit.trim() === "" ? null : Number(limit);
     const taskCheckinUsd = checkin.trim() === "" ? null : Number(checkin);
-    if ((monthlyLimitUsd != null && Number.isNaN(monthlyLimitUsd)) || (taskCheckinUsd != null && Number.isNaN(taskCheckinUsd))) return;
-    await api.setUsageLimits({ monthlyLimitUsd, taskCheckinUsd });
-    setSaved("Saved limits");
-    setTimeout(() => setSaved(""), 2000);
+    if ((monthlyLimitUsd != null && (!Number.isFinite(monthlyLimitUsd) || monthlyLimitUsd < 0)) ||
+        (taskCheckinUsd != null && (!Number.isFinite(taskCheckinUsd) || taskCheckinUsd < 0))) {
+      setErr("Enter valid non-negative dollar amounts (or leave blank to disable).");
+      return;
+    }
+    try {
+      const updated = await api.setUsageLimits({ monthlyLimitUsd, taskCheckinUsd });
+      setSum((prev) => prev ? { ...prev, monthlyLimitUsd: updated.monthlyLimitUsd, taskCheckinUsd: updated.taskCheckinUsd } : prev);
+      setSaved("Saved limits");
+      setTimeout(() => setSaved(""), 2000);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not save limits");
+    }
   };
 
   const saveQuiet = async () => {
-    await api.setQuietHours(qh);
-    setSaved("Saved quiet hours");
-    setTimeout(() => setSaved(""), 2000);
+    setErr("");
+    setSaved("");
+    try {
+      const updated = await api.setQuietHours(qh);
+      setQh(updated);
+      setSaved("Saved quiet hours");
+      setTimeout(() => setSaved(""), 2000);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not save quiet hours");
+    }
   };
 
   return (
@@ -1028,6 +1047,7 @@ function UsageSection() {
         </button>
       </div>
 
+      {err && <div className="text-[13px] text-red-600 font-medium">{err}</div>}
       {saved && <div className="text-[13px] text-emerald-600 font-medium">{saved}</div>}
     </div>
   );
