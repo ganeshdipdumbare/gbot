@@ -656,7 +656,7 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 	}
 	if !j.Untrusted && (j.Trigger == "" || j.Trigger == "chat" || j.Trigger == "group") {
 		rc.ownerPrompt = j.Prompt
-		rc.intentCheck = r.buildIntentChecker(model, rc)
+		rc.intentCheck = r.buildIntentChecker(rc)
 	}
 	defer func() { j.tainted = rc.isTainted() }()
 	for _, t := range rules {

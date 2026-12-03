@@ -8,7 +8,7 @@ import (
 func TestBuildIntentCheckerCookiesOnly(t *testing.T) {
 	r := &Runtime{}
 	rc := &runCtx{ownerPrompt: "Find flights to Paris"}
-	check := r.buildIntentChecker("mock:test", rc)
+	check := r.buildIntentChecker(rc)
 
 	ok, reason := check(context.Background(), "browser_cookies", nil)
 	if !ok || reason == "" {
@@ -16,7 +16,7 @@ func TestBuildIntentCheckerCookiesOnly(t *testing.T) {
 	}
 
 	// Empty owner prompt: no shortcut.
-	empty := r.buildIntentChecker("mock:test", &runCtx{})
+	empty := r.buildIntentChecker(&runCtx{})
 	if ok, _ := empty(context.Background(), "browser_cookies", nil); ok {
 		t.Fatal("browser_cookies must not auto-allow without a user request")
 	}
