@@ -9,18 +9,23 @@ import (
 )
 
 type Routine struct {
-	ID        string     `json:"id"`
-	BotID     string     `json:"botId"`
-	UserID    string     `json:"userId"` // who created it; its runs are theirs
-	Name      string     `json:"name"`
-	Prompt    string     `json:"prompt"`
-	Kind      string     `json:"kind"` // schedule | webhook
-	Schedule  string     `json:"schedule,omitempty"`
-	Active    bool       `json:"active"`
-	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
-	LastRunAt *time.Time `json:"lastRunAt,omitempty"`
-	CreatedAt time.Time  `json:"createdAt"`
-	secret    []byte
+	ID                string     `json:"id"`
+	BotID             string     `json:"botId"`
+	UserID            string     `json:"userId"` // who created it; its runs are theirs
+	Name              string     `json:"name"`
+	Prompt            string     `json:"prompt"`
+	Kind              string     `json:"kind"` // schedule | webhook
+	Schedule          string     `json:"schedule,omitempty"`
+	Active            bool       `json:"active"`
+	NextRunAt         *time.Time `json:"nextRunAt,omitempty"`
+	LastRunAt         *time.Time `json:"lastRunAt,omitempty"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	CheckURL          string     `json:"checkUrl,omitempty"`
+	LastETag          string     `json:"lastEtag,omitempty"`
+	LastBodyHash      string     `json:"lastBodyHash,omitempty"`
+	MatterKey         string     `json:"matterKey,omitempty"`
+	RespectQuietHours bool       `json:"respectQuietHours"`
+	secret            []byte
 }
 
 func (r *Routine) SecretHash() []byte { return r.secret }
@@ -31,11 +36,11 @@ func NewWebhookRoutine(secretHash []byte) *Routine {
 	return &Routine{Kind: "webhook", Active: true, secret: secretHash}
 }
 
-const routineCols = `id, bot_id, name, prompt, kind, schedule, secret_hash, active, next_run_at, last_run_at, created_at, user_id`
+const routineCols = `id, bot_id, name, prompt, kind, schedule, secret_hash, active, next_run_at, last_run_at, created_at, user_id, check_url, last_etag, last_body_hash, matter_key, respect_quiet_hours`
 
 func scanRoutine(row pgx.Row) (*Routine, error) {
 	r := &Routine{}
-	if err := row.Scan(&r.ID, &r.BotID, &r.Name, &r.Prompt, &r.Kind, &r.Schedule, &r.secret, &r.Active, &r.NextRunAt, &r.LastRunAt, &r.CreatedAt, &r.UserID); err != nil {
+	if err := row.Scan(&r.ID, &r.BotID, &r.Name, &r.Prompt, &r.Kind, &r.Schedule, &r.secret, &r.Active, &r.NextRunAt, &r.LastRunAt, &r.CreatedAt, &r.UserID, &r.CheckURL, &r.LastETag, &r.LastBodyHash, &r.MatterKey, &r.RespectQuietHours); err != nil {
 		return nil, notFound(err)
 	}
 	return r, nil
@@ -154,6 +159,23 @@ func (s *Store) ClaimDue(ctx context.Context, now time.Time, next func(*Routine)
 
 func (s *Store) TouchRoutine(ctx context.Context, id string) {
 	_, _ = s.DB.Exec(ctx, `UPDATE routines SET last_run_at=now() WHERE id=$1`, id)
+}
+
+func (s *Store) UpdateRoutineCheckState(ctx context.Context, id, etag, bodyHash string) {
+	_, _ = s.DB.Exec(ctx, `UPDATE routines SET last_etag=$2, last_body_hash=$3 WHERE id=$1`, id, etag, bodyHash)
+}
+
+func (s *Store) RescheduleRoutine(ctx context.Context, id string, nextRunAt time.Time) {
+	_, _ = s.DB.Exec(ctx, `UPDATE routines SET next_run_at=$2 WHERE id=$1`, id, nextRunAt)
+}
+
+func (s *Store) UpdateRoutineOptions(ctx context.Context, botID, userID, id string, checkURL, matterKey *string, respectQuietHours *bool) (*Routine, error) {
+	return scanRoutine(s.DB.QueryRow(ctx, `UPDATE routines SET
+		check_url = COALESCE($4, check_url),
+		matter_key = COALESCE($5, matter_key),
+		respect_quiet_hours = COALESCE($6, respect_quiet_hours)
+		WHERE id=$1 AND bot_id=$2 AND user_id=$3 RETURNING `+routineCols,
+		id, botID, userID, checkURL, matterKey, respectQuietHours))
 }
 
 // MaxRoutinesPerPerson bounds the schedules and webhooks one person owns

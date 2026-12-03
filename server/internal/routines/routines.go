@@ -163,7 +163,30 @@ func (s *Service) tick(ctx context.Context) {
 		if !ok {
 			continue
 		}
-		s.Fire(ctx, bot, r, "")
+		// Defer non-urgent routines during the owner's quiet hours.
+		if r.RespectQuietHours {
+			if qh, err := s.Store.GetQuietHours(ctx, r.UserID); err == nil && qh.Start != nil && qh.End != nil {
+				if in, resume := InQuietHours(now, *qh.Start, *qh.End, qh.Timezone); in {
+					s.Store.RescheduleRoutine(ctx, r.ID, resume)
+					s.Log.Info("routine deferred for quiet hours", "routine", r.ID, "resume", resume)
+					continue
+				}
+			}
+		}
+		// Code-first change pre-check: skip calling the model if the watched URL hasn't changed.
+		if r.CheckURL != "" {
+			changed, newETag, newHash, err := CheckURLChanged(ctx, nil, r.CheckURL, r.LastETag, r.LastBodyHash)
+			if err != nil {
+				s.Log.Warn("routine precheck failed, running anyway", "routine", r.ID, "err", err)
+			} else if !changed {
+				s.Log.Info("routine skipped: watched URL unchanged", "routine", r.ID)
+				continue
+			} else {
+				s.Store.UpdateRoutineCheckState(ctx, r.ID, newETag, newHash)
+			}
+		}
+		input := LateRunNotice(r, now)
+		s.Fire(ctx, bot, r, input)
 	}
 }
 

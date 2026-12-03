@@ -39,7 +39,55 @@ export interface Routine {
 }
 export interface ToolRule { tool: string; rule: "allow" | "block" }
 export interface MCPServer { id: string; name: string; url: string; hasAuth: boolean; oauth: boolean; enabled: boolean; status: string; tools: string[] }
-export interface Skill { id: string; name: string; description: string; body: string }
+export interface Skill { id: string; botId?: string; name: string; description: string; body: string; learned?: boolean; ownerEdited?: boolean }
+
+export interface UsageRecord {
+  id: string;
+  botId?: string;
+  routineId?: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  source: string;
+  createdAt: string;
+}
+
+export interface RoutineForecast {
+  routineId: string;
+  name: string;
+  runs30d: number;
+  spend30dUsd: number;
+  projectedMonthUsd: number;
+}
+
+export interface UsageSummary {
+  monthSpendUsd: number;
+  monthTokens: number;
+  monthlyLimitUsd: number | null;
+  taskCheckinUsd: number | null;
+  daily: { day: string; costUsd: number; tokens: number }[];
+  routines: RoutineForecast[];
+  recent: UsageRecord[];
+}
+
+export interface QuietHours {
+  quietStart: number | null;
+  quietEnd: number | null;
+  timezone: string;
+}
+
+export interface MemoryNote {
+  key: string;
+  value: string;
+  area: string;
+  status: string;
+  sourceQuote?: string;
+  sourceMessageId?: string;
+  expiresAt?: string;
+  verifiedOwner: boolean;
+  updatedAt: string;
+}
 export interface VaultSecret { id: string; name: string; origins: string[]; updatedAt: string }
 export interface VoiceInfo { transcribe: boolean; speak: boolean; transcribeBy?: string; speakBy?: string }
 
@@ -157,4 +205,17 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, "Couldn't read aloud");
     return res.blob();
   },
+
+  usage: () => req<UsageSummary>("GET", "/api/usage"),
+  setUsageLimits: (b: { monthlyLimitUsd: number | null; taskCheckinUsd: number | null }) =>
+    req<{ monthlyLimitUsd: number | null; taskCheckinUsd: number | null }>("PUT", "/api/usage/limits", b),
+  usageExportUrl: () => "/api/usage/export",
+  quietHours: () => req<QuietHours>("GET", "/api/settings/quiet-hours"),
+  setQuietHours: (b: QuietHours) => req<QuietHours>("PUT", "/api/settings/quiet-hours", b),
+  botMemory: (id: string) => req<{ notes: MemoryNote[] }>("GET", `${bot(id)}/memory`),
+  addBotMemory: (id: string, b: { key: string; value: string; area?: string; expiresAt?: string }) =>
+    req<MemoryNote>("POST", `${bot(id)}/memory`, b),
+  updateBotMemory: (id: string, key: string, b: { value?: string; area?: string; status?: string }) =>
+    req<MemoryNote>("PATCH", `${bot(id)}/memory/${encodeURIComponent(key)}`, b),
+  deleteBotMemory: (id: string, key: string) => req("DELETE", `${bot(id)}/memory/${encodeURIComponent(key)}`),
 };

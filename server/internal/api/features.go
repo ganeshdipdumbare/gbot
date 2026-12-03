@@ -81,6 +81,8 @@ func (s *Server) routesV2(mux *http.ServeMux) {
 	mux.Handle("GET /api/voice", s.authed(s.voiceConfig))
 	mux.Handle("POST /api/voice/transcribe", s.authed(s.transcribe))
 	mux.Handle("POST /api/voice/speak", s.authed(s.speak))
+
+	s.routesNod(mux)
 }
 
 // ---- Approval settings and cards ----
@@ -535,7 +537,10 @@ func (s *Server) updateRoutine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Active *bool `json:"active"`
+		Active            *bool   `json:"active"`
+		CheckURL          *string `json:"checkUrl"`
+		MatterKey         *string `json:"matterKey"`
+		RespectQuietHours *bool   `json:"respectQuietHours"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -550,10 +555,24 @@ func (s *Server) updateRoutine(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if body.CheckURL != nil && strings.TrimSpace(*body.CheckURL) != "" {
+		u, err := url.Parse(strings.TrimSpace(*body.CheckURL))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			writeErr(w, 400, "checkUrl must be a valid http(s) URL")
+			return
+		}
+	}
 	rt, err := s.Store.UpdateRoutine(r.Context(), b.ID, userFrom(r).ID, r.PathValue("rid"), body.Active, next)
 	if err != nil {
 		writeErr(w, 404, "routine not found")
 		return
+	}
+	if body.CheckURL != nil || body.MatterKey != nil || body.RespectQuietHours != nil {
+		rt, err = s.Store.UpdateRoutineOptions(r.Context(), b.ID, userFrom(r).ID, r.PathValue("rid"), body.CheckURL, body.MatterKey, body.RespectQuietHours)
+		if err != nil {
+			writeErr(w, 500, "could not update routine options")
+			return
+		}
 	}
 	s.Routines.Changed(b.ID, userFrom(r).ID)
 	writeJSON(w, 200, viewRoutine(rt, r))

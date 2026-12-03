@@ -53,6 +53,9 @@ class BrowserController(private val ctx: Context) {
     /** What each number in the latest read is, for approvals that name the button. */
     val labels = mutableMapOf<Int, String>()
 
+    /** Diffs same-document snapshots so follow-up steps don't repeat unchanged lines. */
+    private val differ = PageDiffer()
+
     val url = MutableStateFlow("")
     val title = MutableStateFlow("")
     val loading = MutableStateFlow(false)
@@ -263,14 +266,14 @@ class BrowserController(private val ctx: Context) {
         val dy = "${if (down) "" else "-"}Math.round(window.innerHeight * 0.85)"
         eval("window.__gbotFx && window.__gbotFx.scrollPage ? window.__gbotFx.scrollPage($dy) : window.scrollBy({top: $dy, behavior: 'smooth'})")
         untilStill("(document.scrollingElement || document.documentElement).scrollTop")
-        return snapshot(label = null)
+        return snapshot(label = null, full = false)
     }
 
     suspend fun waitFor(seconds: Int): String {
         ensure()
         if (fxJs.isNotEmpty()) eval("window.__gbotFx && window.__gbotFx.show('Waiting')")
         kotlinx.coroutines.delay(seconds.coerceIn(1, 10) * 1000L)
-        return snapshot(label = null)
+        return snapshot(label = null, full = false)
     }
 
     /**
@@ -278,7 +281,7 @@ class BrowserController(private val ctx: Context) {
      * its accessibility tree with a number on what can be acted on. The same
      * format as the computer's browser, so a bot reads both alike.
      */
-    suspend fun snapshot(label: String? = "Reading page"): String {
+    suspend fun snapshot(label: String? = "Reading page", full: Boolean = true): String {
         ensure()
         error.value?.let { e ->
             return """{"ok":false,"url":"${json(url.value)}","error":"${json(e)}"}"""
@@ -317,7 +320,8 @@ class BrowserController(private val ctx: Context) {
         lines += "Page (numbers in [brackets] are what browser_click and browser_fill take):"
         lines += str("tree").ifBlank { "(the page is empty)" }
         if (str("cut") == "true") lines += "(the page is longer than this; scroll down and the read shows what is there)"
-        return lines.joinToString("\n")
+        val text = lines.joinToString("\n")
+        return differ.format(shownUrl(str("url")), text, full = full)
     }
 
     /**

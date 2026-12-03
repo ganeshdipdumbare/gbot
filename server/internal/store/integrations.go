@@ -78,31 +78,109 @@ func (s *Store) DeleteMCP(ctx context.Context, userID, id string) error {
 }
 
 type Skill struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	Body        string    `json:"body"`
-	CreatedAt   time.Time `json:"createdAt"`
+	ID          string     `json:"id"`
+	BotID       string     `json:"botId,omitempty"`
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	Body        string     `json:"body"`
+	Learned     bool       `json:"learned"`
+	OwnerEdited bool       `json:"ownerEdited"`
+	LastUsedAt  *time.Time `json:"lastUsedAt,omitempty"`
+	CreatedAt   time.Time  `json:"createdAt"`
+}
+
+// ErrSkillLocked is returned when a bot tries to overwrite a manual or
+// owner-edited skill.
+var ErrSkillLocked = errors.New("skill is locked by owner")
+
+const skillCols = `id, COALESCE(bot_id::text,''), name, description, body, learned, owner_edited, last_used_at, created_at`
+
+func scanSkill(r pgx.CollectableRow) (*Skill, error) {
+	k := &Skill{}
+	return k, r.Scan(&k.ID, &k.BotID, &k.Name, &k.Description, &k.Body, &k.Learned, &k.OwnerEdited, &k.LastUsedAt, &k.CreatedAt)
 }
 
 func (s *Store) ListSkills(ctx context.Context, userID string) ([]*Skill, error) {
-	rows, err := s.DB.Query(ctx, `SELECT id, name, description, body, created_at FROM skills WHERE user_id=$1 ORDER BY name`, userID)
+	rows, err := s.DB.Query(ctx, `SELECT `+skillCols+` FROM skills WHERE user_id=$1 ORDER BY learned, name`, userID)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (*Skill, error) {
-		k := &Skill{}
-		return k, r.Scan(&k.ID, &k.Name, &k.Description, &k.Body, &k.CreatedAt)
-	})
+	return pgx.CollectRows(rows, scanSkill)
+}
+
+// ListSkillsForBot returns account-wide skills plus learned skills for botID.
+func (s *Store) ListSkillsForBot(ctx context.Context, userID, botID string) ([]*Skill, error) {
+	rows, err := s.DB.Query(ctx, `SELECT `+skillCols+` FROM skills
+		WHERE user_id=$1 AND (bot_id IS NULL OR bot_id=$2)
+		ORDER BY learned, name`, userID, botID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, scanSkill)
 }
 
 func (s *Store) UpsertSkill(ctx context.Context, userID string, k *Skill) (*Skill, error) {
 	out := &Skill{}
-	err := s.DB.QueryRow(ctx, `INSERT INTO skills(user_id,name,description,body) VALUES($1,$2,$3,$4)
-		ON CONFLICT (user_id,name) DO UPDATE SET description=EXCLUDED.description, body=EXCLUDED.body
-		RETURNING id, name, description, body, created_at`, userID, k.Name, k.Description, k.Body).
-		Scan(&out.ID, &out.Name, &out.Description, &out.Body, &out.CreatedAt)
+	err := s.DB.QueryRow(ctx, `INSERT INTO skills(user_id,name,description,body,learned,owner_edited) VALUES($1,$2,$3,$4,false,true)
+		ON CONFLICT (user_id,name) DO UPDATE SET description=EXCLUDED.description, body=EXCLUDED.body, owner_edited=true
+		RETURNING `+skillCols, userID, k.Name, k.Description, k.Body).
+		Scan(&out.ID, &out.BotID, &out.Name, &out.Description, &out.Body, &out.Learned, &out.OwnerEdited, &out.LastUsedAt, &out.CreatedAt)
 	return out, err
+}
+
+// SaveLearnedSkill saves or patches a bot-learned procedure. Manual skills
+// and owner-edited skills cannot be overwritten. Oldest unused learned skills
+// beyond maxLearned are evicted LRU-style.
+func (s *Store) SaveLearnedSkill(ctx context.Context, userID, botID, name, description, body string, maxLearned int) (*Skill, error) {
+	if maxLearned <= 0 {
+		maxLearned = 40
+	}
+	var out *Skill
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		var learned, ownerEdited bool
+		err := tx.QueryRow(ctx, `SELECT learned, owner_edited FROM skills WHERE user_id=$1 AND name=$2`, userID, name).
+			Scan(&learned, &ownerEdited)
+		if err == nil {
+			if !learned || ownerEdited {
+				return ErrSkillLocked
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+
+		var bid *string
+		if botID != "" {
+			bid = &botID
+		}
+		k := &Skill{}
+		err = tx.QueryRow(ctx, `INSERT INTO skills(user_id,bot_id,name,description,body,learned,owner_edited,last_used_at)
+			VALUES($1,$2,$3,$4,$5,true,false,now())
+			ON CONFLICT (user_id,name) DO UPDATE SET
+				bot_id=COALESCE(EXCLUDED.bot_id, skills.bot_id),
+				description=EXCLUDED.description,
+				body=EXCLUDED.body,
+				last_used_at=now()
+			RETURNING `+skillCols, userID, bid, name, description, body).
+			Scan(&k.ID, &k.BotID, &k.Name, &k.Description, &k.Body, &k.Learned, &k.OwnerEdited, &k.LastUsedAt, &k.CreatedAt)
+		if err != nil {
+			return err
+		}
+		out = k
+
+		// LRU eviction for learned skills that the owner has not edited.
+		_, err = tx.Exec(ctx, `DELETE FROM skills WHERE id IN (
+			SELECT id FROM skills
+			WHERE user_id=$1 AND learned AND NOT owner_edited
+			ORDER BY COALESCE(last_used_at, created_at) DESC
+			OFFSET $2
+		)`, userID, maxLearned)
+		return err
+	})
+	return out, err
+}
+
+func (s *Store) TouchSkill(ctx context.Context, id string) {
+	_, _ = s.DB.Exec(ctx, `UPDATE skills SET last_used_at=now() WHERE id=$1`, id)
 }
 
 // UpdateSkill changes an existing skill in place, so renaming it keeps its
@@ -110,10 +188,10 @@ func (s *Store) UpsertSkill(ctx context.Context, userID string, k *Skill) (*Skil
 // the skill does not belong to userID.
 func (s *Store) UpdateSkill(ctx context.Context, userID, id string, k *Skill) (*Skill, error) {
 	out := &Skill{}
-	err := s.DB.QueryRow(ctx, `UPDATE skills SET name=$3, description=$4, body=$5
+	err := s.DB.QueryRow(ctx, `UPDATE skills SET name=$3, description=$4, body=$5, owner_edited=true
 		WHERE id=$1 AND user_id=$2
-		RETURNING id, name, description, body, created_at`, id, userID, k.Name, k.Description, k.Body).
-		Scan(&out.ID, &out.Name, &out.Description, &out.Body, &out.CreatedAt)
+		RETURNING `+skillCols, id, userID, k.Name, k.Description, k.Body).
+		Scan(&out.ID, &out.BotID, &out.Name, &out.Description, &out.Body, &out.Learned, &out.OwnerEdited, &out.LastUsedAt, &out.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

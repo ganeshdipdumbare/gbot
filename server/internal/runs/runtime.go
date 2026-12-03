@@ -68,6 +68,7 @@ type Job struct {
 	Depth     int    // hops so far: group handoffs and messages between bots
 	QueueID   string // the durable queue record behind a chat run
 	Root      string // the person's request this run is part of
+	RoutineID string // set when triggered by a routine, for spend forecasting
 
 	round     string // the round this run's asks go into, once it sends one
 	joinRound string // set on the run that gets a round's answers back
@@ -581,6 +582,17 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 		return
 	}
 	j.model = model
+	// Enforce monthly API spending cap before calling a priced model.
+	if _, priced := models.EstimateCost(model, 1, 1); priced {
+		if limits, err := r.store.GetUsageLimits(bg, req.ID); err == nil && limits.MonthlyLimitUSD != nil && *limits.MonthlyLimitUSD > 0 {
+			if spent, err := r.store.MonthlySpend(bg, req.ID, time.Now()); err == nil && spent >= *limits.MonthlyLimitUSD {
+				msg := fmt.Sprintf("Monthly spending limit of $%.2f reached ($%.2f spent this month). Raise or remove your limit in Settings → Usage to continue.", *limits.MonthlyLimitUSD, spent)
+				qErr = msg
+				r.botError(c, b, msg)
+				return
+			}
+		}
+	}
 	ag, doneWithAgent, err := r.agentFor(model)
 	if err != nil {
 		qErr = r.redact(err.Error())
@@ -590,7 +602,7 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 	}
 	defer doneWithAgent()
 	rules, _ := r.store.ToolRules(bg, req.ID)
-	j.skills, _ = r.store.ListSkills(bg, req.ID)
+	j.skills, _ = r.store.ListSkillsForBot(bg, req.ID, b.ID)
 	// Bots can message each other. In a group, the bots in it are
 	// @mentioned instead. A bot answering a message can't message the
 	// sender back: its answer is the reply.
@@ -614,6 +626,10 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 	}
 	rc := &runCtx{botID: b.ID, userID: req.ID, mode: req.ApprovalMode, allow: map[string]bool{}, block: map[string]bool{},
 		mcpPrefix: r.mcpPrefixes(req.ID), tainted: j.Untrusted}
+	if !j.Untrusted && (j.Trigger == "" || j.Trigger == "chat" || j.Trigger == "group") {
+		rc.ownerPrompt = j.Prompt
+		rc.intentCheck = r.buildIntentChecker(model, rc)
+	}
 	defer func() { j.tainted = rc.isTainted() }()
 	for _, t := range rules {
 		if t.Rule == "allow" {
@@ -836,6 +852,24 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 	tokens := 0
 	if res != nil {
 		tokens = res.Usage.Total()
+		costUSD, _ := models.EstimateCost(model, res.Usage.In, res.Usage.Out)
+		if tokens > 0 || costUSD > 0 {
+			src := j.Trigger
+			if src == "" {
+				src = "chat"
+			}
+			_ = r.store.RecordUsage(bg, store.UsageRecord{
+				UserID:       req.ID,
+				BotID:        b.ID,
+				RoutineID:    j.RoutineID,
+				RunID:        runID,
+				Model:        model,
+				InputTokens:  res.Usage.In,
+				OutputTokens: res.Usage.Out,
+				CostUSD:      costUSD,
+				Source:       src,
+			})
+		}
 	}
 	r.rounds.addTokens(j.Root, tokens)
 	switch {
