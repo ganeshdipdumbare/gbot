@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { Gbot } from "@gbot/characters";
-import { api, type ApprovalMode, type CodexLogin, type MCPServer, type Provider, type ProviderKind, type Skill, type ToolRule, type VaultSecret, type VoiceInfo } from "../lib/api";
+import { api, type ApprovalMode, type CodexLogin, type MCPServer, type Provider, type ProviderKind, type QuietHours, type Skill, type ToolRule, type UsageSummary, type VaultSecret, type VoiceInfo } from "../lib/api";
 import { set, useStore } from "../lib/store";
 import { voiceInfo } from "../lib/voice";
 import { getTheme, setTheme, themes, type Theme } from "../lib/theme";
@@ -15,7 +15,7 @@ import { Toggle } from "./SidePanel";
 import { TeamSection } from "./Sharing";
 import { bouncy, Button, Icon, Input, Label, PasswordInput, TextArea } from "./ui";
 
-type Tab = "general" | "appearance" | "providers" | "team" | "integrations" | "vault" | "skills" | "voice";
+type Tab = "general" | "appearance" | "providers" | "usage" | "team" | "integrations" | "vault" | "skills" | "voice";
 export type SettingsTab = Tab;
 
 /** Drop our internal MCP prefix; keep the server's own tool name otherwise. */
@@ -26,6 +26,7 @@ const tabs: { id: Tab; label: string }[] = [
   { id: "general", label: "General" },
   { id: "appearance", label: "Appearance" },
   { id: "providers", label: "Models" },
+  { id: "usage", label: "Usage" },
   { id: "team", label: "Team" },
   { id: "integrations", label: "Integrations" },
   { id: "vault", label: "Vault" },
@@ -53,6 +54,7 @@ export function Settings({ open, onClose, initialTab = "general" }: { open: bool
         {tab === "general" && <General />}
         {tab === "appearance" && <Appearance />}
         {tab === "providers" && <Providers />}
+        {tab === "usage" && <UsageSection />}
         {tab === "team" && <TeamSection />}
         {tab === "integrations" && <Integrations />}
         {tab === "vault" && <Vault />}
@@ -916,6 +918,137 @@ function Empty({ text }: { text: string }) {
     <div className="text-center py-8">
       <Gbot seed="empty-int" look={{ shape: "cloud", hue: "cream", eyes: "dot" }} mood="sleepy" size={64} className="mx-auto" />
       <p className="text-[13px] text-ink-2 mt-2">{text}</p>
+    </div>
+  );
+}
+
+function UsageSection() {
+  const [sum, setSum] = useState<UsageSummary | null>(null);
+  const [limit, setLimit] = useState("");
+  const [checkin, setCheckin] = useState("");
+  const [qh, setQh] = useState<QuietHours>({ quietStart: null, quietEnd: null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" });
+  const [saved, setSaved] = useState("");
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    api.usage().then((u) => {
+      setSum(u);
+      setLimit(u.monthlyLimitUsd != null ? String(u.monthlyLimitUsd) : "");
+      setCheckin(u.taskCheckinUsd != null ? String(u.taskCheckinUsd) : "");
+    }).catch(() => {});
+    api.quietHours().then(setQh).catch(() => {});
+  }, []);
+
+  const saveLimits = async () => {
+    setErr("");
+    setSaved("");
+    const monthlyLimitUsd = limit.trim() === "" ? null : Number(limit);
+    const taskCheckinUsd = checkin.trim() === "" ? null : Number(checkin);
+    if ((monthlyLimitUsd != null && (!Number.isFinite(monthlyLimitUsd) || monthlyLimitUsd < 0)) ||
+        (taskCheckinUsd != null && (!Number.isFinite(taskCheckinUsd) || taskCheckinUsd < 0))) {
+      setErr("Enter valid non-negative dollar amounts (or leave blank to disable).");
+      return;
+    }
+    try {
+      const updated = await api.setUsageLimits({ monthlyLimitUsd, taskCheckinUsd });
+      setSum((prev) => prev ? { ...prev, monthlyLimitUsd: updated.monthlyLimitUsd, taskCheckinUsd: updated.taskCheckinUsd } : prev);
+      setSaved("Saved limits");
+      setTimeout(() => setSaved(""), 2000);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not save limits");
+    }
+  };
+
+  const saveQuiet = async () => {
+    setErr("");
+    setSaved("");
+    try {
+      const updated = await api.setQuietHours(qh);
+      setQh(updated);
+      setSaved("Saved quiet hours");
+      setTimeout(() => setSaved(""), 2000);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not save quiet hours");
+    }
+  };
+
+  return (
+    <div className="space-y-5 text-[14px]">
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-line p-4">
+        <div>
+          <div className="text-[12px] text-ink-2">This month</div>
+          <div className="text-[22px] font-bold">
+            ${(sum?.monthSpendUsd ?? 0).toFixed(2)}
+            {sum?.monthlyLimitUsd != null && <span className="text-[14px] font-normal text-ink-2"> / ${sum.monthlyLimitUsd.toFixed(2)}</span>}
+          </div>
+          <div className="text-[12px] text-ink-2">{(sum?.monthTokens ?? 0).toLocaleString()} tokens</div>
+        </div>
+        <a href={api.usageExportUrl()} download="gbot-usage.csv"
+          className="h-9 px-3.5 rounded-full border border-line inline-flex items-center text-[13px] font-semibold hover:bg-surface-2">
+          Export CSV
+        </a>
+      </div>
+
+      <div className="rounded-2xl border border-line p-4 space-y-3">
+        <div className="font-semibold">Spending limits</div>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="text-[12px] text-ink-2">Monthly cap (USD, blank = none)</span>
+            <input value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="e.g. 50"
+              className="mt-1 w-full h-9 px-3 rounded-xl border border-line bg-surface text-[14px]" />
+          </label>
+          <label className="block">
+            <span className="text-[12px] text-ink-2">Task check-in (USD, blank = off)</span>
+            <input value={checkin} onChange={(e) => setCheckin(e.target.value)} placeholder="e.g. 5"
+              className="mt-1 w-full h-9 px-3 rounded-xl border border-line bg-surface text-[14px]" />
+          </label>
+        </div>
+        <button onClick={saveLimits} className="h-9 px-4 rounded-full bg-ink text-surface text-[13px] font-semibold cursor-pointer">
+          Save limits
+        </button>
+      </div>
+
+      {sum && sum.routines.length > 0 && (
+        <div className="rounded-2xl border border-line p-4 space-y-2">
+          <div className="font-semibold">Routine cost forecasts</div>
+          {sum.routines.map((rt) => (
+            <div key={rt.routineId} className="flex items-center justify-between text-[13px] py-1 border-t border-line first:border-t-0">
+              <span>{rt.name} <span className="text-ink-2">({rt.runs30d} runs)</span></span>
+              <span className="font-semibold">${rt.projectedMonthUsd.toFixed(2)}/mo</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-line p-4 space-y-3">
+        <div className="font-semibold">Routine quiet hours</div>
+        <p className="text-[12px] text-ink-2">Defer routines marked for quiet hours until the window ends.</p>
+        <div className="grid grid-cols-3 gap-2">
+          <label className="block">
+            <span className="text-[12px] text-ink-2">Start hour (0-23)</span>
+            <input type="number" min={0} max={23} value={qh.quietStart ?? ""}
+              onChange={(e) => setQh({ ...qh, quietStart: e.target.value === "" ? null : Number(e.target.value) })}
+              placeholder="22" className="mt-1 w-full h-9 px-3 rounded-xl border border-line bg-surface text-[14px]" />
+          </label>
+          <label className="block">
+            <span className="text-[12px] text-ink-2">End hour (0-23)</span>
+            <input type="number" min={0} max={23} value={qh.quietEnd ?? ""}
+              onChange={(e) => setQh({ ...qh, quietEnd: e.target.value === "" ? null : Number(e.target.value) })}
+              placeholder="8" className="mt-1 w-full h-9 px-3 rounded-xl border border-line bg-surface text-[14px]" />
+          </label>
+          <label className="block">
+            <span className="text-[12px] text-ink-2">Timezone</span>
+            <input value={qh.timezone} onChange={(e) => setQh({ ...qh, timezone: e.target.value })}
+              placeholder="UTC" className="mt-1 w-full h-9 px-3 rounded-xl border border-line bg-surface text-[14px]" />
+          </label>
+        </div>
+        <button onClick={saveQuiet} className="h-9 px-4 rounded-full bg-ink text-surface text-[13px] font-semibold cursor-pointer">
+          Save quiet hours
+        </button>
+      </div>
+
+      {err && <div className="text-[13px] text-red-600 font-medium">{err}</div>}
+      {saved && <div className="text-[13px] text-emerald-600 font-medium">{saved}</div>}
     </div>
   );
 }

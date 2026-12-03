@@ -55,6 +55,20 @@ type runCtx struct {
 	contract *contract
 	evidence []evidence
 	receipt  string
+	// differ caches the last browser snapshot for compact same-document diffs.
+	differ *pageDiffer
+	// ownerPrompt is the user's own request text for this run (never tool
+	// output), used by the cookies-only Auto-mode shortcut.
+	ownerPrompt string
+	// intentCheck optionally auto-approves a narrow set of safe tainted
+	// steps (today: browser_cookies only) without a card.
+	intentCheck func(ctx context.Context, tool string, args map[string]any) (bool, string)
+	// Per-run spend check-in tracking.
+	model          string
+	taskCheckinUSD float64
+	runCostUSD     float64
+	runInTokens    int
+	runOutTokens   int
 }
 
 type source struct {
@@ -245,9 +259,14 @@ func withSystem(ctx context.Context, s string) context.Context {
 }
 
 // Tools that only touch the bot's own state never need approval.
+// Note: skill_save and skill_patch are intentionally excluded because
+// saved skills persist into future system prompts, so tainted runs must
+// get user approval before saving or patching a skill.
 var internalTools = map[string]bool{
-	"remember": true, "recall": true, "current_time": true, "ask_user": true,
-	"request_takeover": true, "use_skill": true, "routine_list": true,
+	"remember": true, "recall": true, "memory_learn": true,
+	"current_time": true, "ask_user": true,
+	"request_takeover": true, "use_skill": true,
+	"routine_list": true,
 	// Talking to the person's own bots; a tainted sender taints the
 	// other bot's run, so its own approvals still apply.
 	"message_bot": true,
@@ -290,6 +309,8 @@ var noBlanketAllow = map[string]bool{
 	"routine_update":      true,
 	"routine_run":         true,
 	"task_contract":       true,
+	"skill_save":          true,
+	"skill_patch":         true,
 	// The roster rewrites what the person's bots (and teammates on shared
 	// bots) are told to do; archiving takes a teammate away.
 	"bot_create":  true,
@@ -372,6 +393,10 @@ func describeCall(name string, args map[string]any) string {
 			}
 		}
 		return b.String()
+	case "skill_save":
+		return fmt.Sprintf("Save learned skill %q", args["name"])
+	case "skill_patch":
+		return fmt.Sprintf("Update learned skill %q", args["name"])
 	}
 	if i := strings.Index(name, "__"); i >= 0 {
 		return "Use " + strings.ReplaceAll(name[i+2:], "_", " ")
@@ -422,6 +447,13 @@ func (r *Runtime) approve(ctx context.Context, a kritrim.Approval) (kritrim.Deci
 	}
 	if !needsApproval(rc, a.Tool) {
 		return kritrim.Approve(), nil
+	}
+	// In Auto mode after untrusted content, only the cookies-only shortcut
+	// may approve without a card; everything else still pauses.
+	if rc.mode == "auto" && rc.isTainted() && rc.intentCheck != nil {
+		if ok, _ := rc.intentCheck(ctx, a.Tool, a.Args); ok {
+			return kritrim.Approve(), nil
+		}
 	}
 	return kritrim.Pause(), nil
 }
@@ -518,6 +550,23 @@ func (r *Runtime) beforeTool(ctx context.Context, e *kritrim.ToolEvent) error {
 	}
 	if rc.block[e.Call.Name] {
 		e.Deny = "The person blocked this tool. Don't try it again; find another way or explain."
+		return nil
+	}
+	// Protect long-term memory against secrets and prompt-injection poisoning.
+	if e.Call.Name == "remember" {
+		val, _ := e.Args["value"].(string)
+		if ContainsSecret(val) {
+			e.Deny = "Refused: memory notes cannot store secrets, API keys, card numbers, or login URLs. Use the Vault instead."
+			return nil
+		}
+		if rc.isTainted() {
+			// After untrusted text enters the run, block freeform remember
+			// unless the text comes verbatim from the owner's own prompt.
+			if _, _, ok := VerifyOwnerQuote(val, rc.ownerPrompt, nil); !ok {
+				e.Deny = "Refused: cannot write freeform memory after reading untrusted content. Use memory_learn with a verbatim quote from the person's own message."
+				return nil
+			}
+		}
 	}
 	return nil
 }
@@ -542,6 +591,14 @@ func (r *Runtime) afterTool(ctx context.Context, e *kritrim.ToolEvent) {
 		}
 	}
 	if readsStoredOutside[e.Call.Name] {
+		if e.Call.Name == "recall" && r.mem != nil && !r.mem.HasUnverifiedNotes(ctx, "") {
+			// All active notes in this namespace are owner-verified: recall
+			// does not introduce untrusted content.
+		} else {
+			rc.taint()
+		}
+	}
+	if e.Call.Name == "use_skill" && e.Result != nil && strings.Contains(e.Result.Content, "[Learned skill") {
 		rc.taint()
 	}
 	if e.Result == nil {

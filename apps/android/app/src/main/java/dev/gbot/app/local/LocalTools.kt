@@ -126,6 +126,11 @@ fun choiceLines(raw: String, max: Int): List<String> {
      */
     val prefetched = HashMap<String, String>()
 
+    /** Clears the shared PageDiffer once this run holds the browser lock. */
+    fun browserResetDiff() {
+        browser.resetDiff()
+    }
+
     /** Pages web_fetch may read: search results and the person's own links. Nothing else, since it asks no approval. */
     private val fetchable = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply { addAll(knownUrls.map(WebLookup::key)) }
 

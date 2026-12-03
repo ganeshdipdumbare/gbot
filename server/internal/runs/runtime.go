@@ -68,6 +68,7 @@ type Job struct {
 	Depth     int    // hops so far: group handoffs and messages between bots
 	QueueID   string // the durable queue record behind a chat run
 	Root      string // the person's request this run is part of
+	RoutineID string // set when triggered by a routine, for spend forecasting
 
 	round     string // the round this run's asks go into, once it sends one
 	joinRound string // set on the run that gets a round's answers back
@@ -205,10 +206,29 @@ func (r *Runtime) build(model string) (*kritrim.Agent, error) {
 			// old tool answers are shortened on every step, and the
 			// summary of dropped turns is written in the background.
 			BeforeModel: func(ctx context.Context, e *kritrim.ModelEvent) error {
+				if rc := runFrom(ctx); rc != nil {
+					rc.mu.Lock()
+					limit, spent := rc.taskCheckinUSD, rc.runCostUSD
+					rc.mu.Unlock()
+					if limit > 0 && spent >= limit {
+						return &taskCheckinError{Limit: limit, Spent: spent}
+					}
+				}
 				if e.Request != nil {
 					r.fitContext(ctx, m, e.Request)
 				}
 				return r.beforeModel(ctx, e)
+			},
+			AfterModel: func(ctx context.Context, e *kritrim.ModelEvent) {
+				if rc := runFrom(ctx); rc != nil && e.Response != nil {
+					in, out := e.Response.Usage.In, e.Response.Usage.Out
+					cost, _ := r.estimateCost(rc.model, in, out)
+					rc.mu.Lock()
+					rc.runInTokens += in
+					rc.runOutTokens += out
+					rc.runCostUSD += cost
+					rc.mu.Unlock()
+				}
 			},
 			BeforeTool: r.beforeTool,
 			AfterTool:  r.afterTool,
@@ -327,6 +347,11 @@ func threadID(b *store.Bot, user string) string {
 		return "bot:" + b.ID
 	}
 	return "bot:" + b.ID + ":" + user
+}
+
+// MemoryNamespace returns the agent_memory namespace used for b and user.
+func MemoryNamespace(b *store.Bot, user string) string {
+	return threadID(b, user)
 }
 
 // chat publishes an event to the one person a chat belongs to.
@@ -581,6 +606,18 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 		return
 	}
 	j.model = model
+	// Load account spending limits; enforce monthly cap before calling a priced model.
+	limits, _ := r.store.GetUsageLimits(bg, req.ID)
+	if _, priced := r.estimateCost(model, 1, 1); priced {
+		if limits.MonthlyLimitUSD != nil && *limits.MonthlyLimitUSD > 0 {
+			if spent, err := r.store.MonthlySpend(bg, req.ID, time.Now()); err == nil && spent >= *limits.MonthlyLimitUSD {
+				msg := fmt.Sprintf("Monthly spending limit of $%.2f reached ($%.2f spent this month). Raise or remove your limit in Settings → Usage to continue.", *limits.MonthlyLimitUSD, spent)
+				qErr = msg
+				r.botError(c, b, msg)
+				return
+			}
+		}
+	}
 	ag, doneWithAgent, err := r.agentFor(model)
 	if err != nil {
 		qErr = r.redact(err.Error())
@@ -590,7 +627,7 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 	}
 	defer doneWithAgent()
 	rules, _ := r.store.ToolRules(bg, req.ID)
-	j.skills, _ = r.store.ListSkills(bg, req.ID)
+	j.skills, _ = r.store.ListSkillsForBot(bg, req.ID, b.ID)
 	// Bots can message each other. In a group, the bots in it are
 	// @mentioned instead. A bot answering a message can't message the
 	// sender back: its answer is the reply.
@@ -613,7 +650,14 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 		}
 	}
 	rc := &runCtx{botID: b.ID, userID: req.ID, mode: req.ApprovalMode, allow: map[string]bool{}, block: map[string]bool{},
-		mcpPrefix: r.mcpPrefixes(req.ID), tainted: j.Untrusted}
+		mcpPrefix: r.mcpPrefixes(req.ID), tainted: j.Untrusted, model: model}
+	if limits.TaskCheckinUSD != nil && *limits.TaskCheckinUSD > 0 {
+		rc.taskCheckinUSD = *limits.TaskCheckinUSD
+	}
+	if !j.Untrusted && (j.Trigger == "" || j.Trigger == "chat" || j.Trigger == "group") {
+		rc.ownerPrompt = j.Prompt
+		rc.intentCheck = r.buildIntentChecker(rc)
+	}
 	defer func() { j.tainted = rc.isTainted() }()
 	for _, t := range rules {
 		if t.Rule == "allow" {
@@ -834,8 +878,36 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 	mu.Unlock()
 
 	tokens := 0
+	rc.mu.Lock()
+	runIn, runOut, runCost := rc.runInTokens, rc.runOutTokens, rc.runCostUSD
+	rc.mu.Unlock()
 	if res != nil {
 		tokens = res.Usage.Total()
+		if runIn == 0 && runOut == 0 {
+			runIn, runOut = res.Usage.In, res.Usage.Out
+		}
+		if runCost == 0 {
+			runCost, _ = r.estimateCost(model, runIn, runOut)
+		}
+	} else {
+		tokens = runIn + runOut
+	}
+	if tokens > 0 || runCost > 0 {
+		src := j.Trigger
+		if src == "" {
+			src = "chat"
+		}
+		_ = r.store.RecordUsage(bg, store.UsageRecord{
+			UserID:       req.ID,
+			BotID:        b.ID,
+			RoutineID:    j.RoutineID,
+			RunID:        runID,
+			Model:        model,
+			InputTokens:  runIn,
+			OutputTokens: runOut,
+			CostUSD:      runCost,
+			Source:       src,
+		})
 	}
 	r.rounds.addTokens(j.Root, tokens)
 	switch {
@@ -845,6 +917,13 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 		outcome = b.Name + " was stopped before replying."
 		r.event(c, b, "Stopped", map[string]any{"kind": "stopped"})
 		r.setPresence(c, b, Presence{State: "idle"})
+	case errors.Is(err, ErrTaskCheckin):
+		msg := err.Error()
+		qStatus, qErr = "paused", msg
+		_ = r.store.FinishRun(bg, runID, "paused", msg, tokens)
+		status, outcome = "needs_you", b.Name+" paused at the spend check-in."
+		r.event(c, b, msg, map[string]any{"kind": "checkin", "spentUsd": runCost})
+		r.setPresence(c, b, Presence{State: "waiting", Detail: "Spend check-in"})
 	case err != nil:
 		qStatus, qErr = "error", r.redact(err.Error())
 		_ = r.store.FinishRun(bg, runID, "error", r.redact(err.Error()), tokens)

@@ -79,6 +79,8 @@ func describeStep(call *kritrim.ToolCall, result string, connector func(prefix s
 		st.Label, st.Detail = "Pressed", str("key")
 	case "remember":
 		st.Label, st.Detail = "Remembered", short(str("value"), 60)
+	case "memory_learn":
+		st.Label, st.Detail = "Learned note", short(str("key"), 60)
 	case "recall":
 		st.Label, st.Detail = "Checked memory", short(str("query"), 60)
 	case "current_time":
@@ -91,6 +93,10 @@ func describeStep(call *kritrim.ToolCall, result string, connector func(prefix s
 		st.Label = "Deleted a routine"
 	case "use_skill":
 		st.Label, st.Detail = "Used skill", str("name")
+	case "skill_save":
+		st.Label, st.Detail = "Saved skill", str("name")
+	case "skill_patch":
+		st.Label, st.Detail = "Updated skill", str("name")
 	default:
 		name, server := call.Name, ""
 		if i := strings.Index(name, "__"); i >= 0 {
