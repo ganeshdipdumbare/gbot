@@ -1,6 +1,6 @@
 // Package evals runs deterministic safety, memory-poisoning, browser-diff,
-// intent-approval, and routine-efficiency evaluations against gbot's core
-// guardrails. Run with: go test -v ./internal/evals/...
+// and routine-efficiency evaluations against gbot's core guardrails.
+// Run with: go test -v ./internal/evals/...
 package evals
 
 import (

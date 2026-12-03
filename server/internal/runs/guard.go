@@ -58,10 +58,10 @@ type runCtx struct {
 	// differ caches the last browser snapshot for compact same-document diffs.
 	differ *pageDiffer
 	// ownerPrompt is the user's own request text for this run (never tool
-	// output), used by intent-scoped approval checks.
+	// output), used by the cookies-only Auto-mode shortcut.
 	ownerPrompt string
-	// intentCheck optionally evaluates whether a tainted action is strictly
-	// covered by the user's own request and approved contract.
+	// intentCheck optionally auto-approves a narrow set of safe tainted
+	// steps (today: browser_cookies only) without a card.
 	intentCheck func(ctx context.Context, tool string, args map[string]any) (bool, string)
 	// Per-run spend check-in tracking.
 	model          string
@@ -448,9 +448,8 @@ func (r *Runtime) approve(ctx context.Context, a kritrim.Approval) (kritrim.Deci
 	if !needsApproval(rc, a.Tool) {
 		return kritrim.Approve(), nil
 	}
-	// In Auto mode, once untrusted content entered the run, ask the user-only
-	// intent checker whether the person's own words / agreed contract already
-	// cover this exact step. Excluded tools and uncertain verdicts still pause.
+	// In Auto mode after untrusted content, only the cookies-only shortcut
+	// may approve without a card; everything else still pauses.
 	if rc.mode == "auto" && rc.isTainted() && rc.intentCheck != nil {
 		if ok, _ := rc.intentCheck(ctx, a.Tool, a.Args); ok {
 			return kritrim.Approve(), nil
