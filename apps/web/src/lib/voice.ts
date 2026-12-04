@@ -150,6 +150,7 @@ export function stopSpeaking() {
 export function useSystemVoices() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   useEffect(() => {
+    if (!("speechSynthesis" in window)) return;
     const load = () => setVoices([...speechSynthesis.getVoices()].sort((a, b) => Number(b.localService) - Number(a.localService) || a.name.localeCompare(b.name)));
     load();
     speechSynthesis.addEventListener("voiceschanged", load);
