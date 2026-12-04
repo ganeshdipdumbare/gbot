@@ -121,10 +121,14 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
         app.events.bus.collect { e ->
             if (e.s("type") != "message_done") return@collect
             val d = e["data"] as? kotlinx.serialization.json.JsonObject ?: return@collect
-            if (d.s("role") != "bot") return@collect
-            val k = d.s("groupId")?.let(::groupKey) ?: d.s("botId")
+            // Local encodes with encodeDefaults=false, so role "bot" is omitted.
+            val role = d.s("role") ?: "bot"
+            if (role != "bot") return@collect
+            val k = e.s("groupId")?.let(::groupKey) ?: e.s("botId")
+                ?: d.s("groupId")?.let(::groupKey) ?: d.s("botId")
             if (k != key || !app.store.foreground) return@collect
-            val b = app.store.now.bots.find { it.id == d.s("botId") }
+            val botId = e.s("botId") ?: d.s("botId")
+            val b = app.store.now.bots.find { it.id == botId }
             val content = d.s("content").orEmpty()
             // LiveCall already speaks replies for an active call on this chat.
             if (LiveCallController.activeChat == key) return@collect

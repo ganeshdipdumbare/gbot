@@ -51,6 +51,7 @@ import dev.gbot.app.ui.tap
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 enum class CallPhase { Idle, Listening, Sending, Waiting, Speaking }
@@ -177,12 +178,15 @@ class LiveCallController(
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        sr.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true),
-        )
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        // Phone-only mode: prefer on-device recognition when the OS has it.
+        if (app.mode == Mode.Local) {
+            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        }
+        sr.startListening(intent)
         recognizer = sr
     }
 
@@ -205,10 +209,13 @@ class LiveCallController(
         recognizer = null
         speakJob?.cancel()
         speakJob = app.scope.launch {
-            runCatching { app.voice.speak(text, botVoice) }
+            // Some system TTS engines never fire onDone; don't strand the call.
+            runCatching {
+                withTimeoutOrNull(120_000L) { app.voice.speak(text, botVoice) }
+            }
             if (!restart || !active) return@launch
             // Brief pause so TTS fully stops before the mic opens.
-            delay(200)
+            delay(350)
             phase = CallPhase.Listening
             listen()
         }
@@ -235,8 +242,11 @@ fun rememberLiveCall(
             if (!call.active) return@collect
             if (e.s("type") != "message_done") return@collect
             val d = e["data"] as? kotlinx.serialization.json.JsonObject ?: return@collect
-            if (d.s("role") != "bot") return@collect
-            val k = d.s("groupId")?.let(::groupKey) ?: d.s("botId")
+            // Local encodes with encodeDefaults=false, so role "bot" is omitted.
+            val role = d.s("role") ?: "bot"
+            if (role != "bot") return@collect
+            val k = e.s("groupId")?.let(::groupKey) ?: e.s("botId")
+                ?: d.s("groupId")?.let(::groupKey) ?: d.s("botId")
             if (k != chatKey) return@collect
             call.onBotReply(d.s("content").orEmpty())
         }
