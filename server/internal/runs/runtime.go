@@ -1250,7 +1250,7 @@ func (r *Runtime) groupHistory(ctx context.Context, j *Job, who *store.User) ([]
 	names := map[string]string{}
 	if j.Prompt != "" {
 		// Not from the transcript, e.g. another bot's reply.
-		hist, theirs := r.groupView(ctx, j, who, msgs, names)
+		hist, theirs := r.groupView(ctx, j, who, msgs, names, -1, -1)
 		return hist, j.Prompt, theirs
 	}
 	if j.MessageID != "" {
@@ -1268,7 +1268,7 @@ func (r *Runtime) groupHistory(ctx context.Context, j *Job, who *store.User) ([]
 			return nil, who.Name + ": " + src.Content, nil
 		}
 	}
-	hist, theirs := r.groupView(ctx, j, who, msgs, names)
+	hist, theirs := r.groupView(ctx, j, who, msgs, names, -1, -1)
 	if len(hist) == 0 || hist[len(hist)-1].Role != kritrim.RoleUser {
 		return hist, "(Your turn. Reply if you have something useful to add; otherwise reply with a short acknowledgement.)", theirs
 	}
@@ -1276,15 +1276,31 @@ func (r *Runtime) groupHistory(ctx context.Context, j *Job, who *store.User) ([]
 	return hist[:len(hist)-1], last, theirs
 }
 
-func (r *Runtime) groupView(ctx context.Context, j *Job, who *store.User, msgs []*store.Message, names map[string]string) ([]kritrim.Message, []string) {
+// groupView walks msgs once. histEnd and linkEnd are exclusive upper bounds
+// (-1 means the full slice) for model history and web_fetch-trusted links.
+func (r *Runtime) groupView(ctx context.Context, j *Job, who *store.User, msgs []*store.Message, names map[string]string, histEnd, linkEnd int) ([]kritrim.Message, []string) {
+	if histEnd < 0 || histEnd > len(msgs) {
+		histEnd = len(msgs)
+	}
+	if linkEnd < 0 || linkEnd > len(msgs) {
+		linkEnd = len(msgs)
+	}
+	end := histEnd
+	if linkEnd > end {
+		end = linkEnd
+	}
 	var hist []kritrim.Message
 	var theirs []string
-	for _, m := range msgs {
+	for i := 0; i < end; i++ {
+		m := msgs[i]
 		if m.Role != "user" && m.Role != "bot" {
 			continue
 		}
-		if m.Role == "user" && !j.Untrusted && j.Trigger == "chat" {
+		if i < linkEnd && m.Role == "user" && !j.Untrusted && j.Trigger == "chat" {
 			theirs = append(theirs, linksIn(m.Content)...)
+		}
+		if i >= histEnd {
+			continue
 		}
 		if m.Role == "bot" && m.BotID == j.Bot.ID {
 			hist = append(hist, kritrim.Message{Role: kritrim.RoleAssistant, Content: m.Content})
@@ -1309,33 +1325,7 @@ func (r *Runtime) groupCutAt(ctx context.Context, j *Job, who *store.User, msgs 
 	if idx < 0 {
 		return nil, "", nil, false
 	}
-	var out []kritrim.Message
-	var links []string
-	for i, m := range msgs[:idx+1] {
-		if m.Role != "user" && m.Role != "bot" {
-			continue
-		}
-		if m.Role == "user" && !j.Untrusted && j.Trigger == "chat" {
-			links = append(links, linksIn(m.Content)...)
-		}
-		if i >= idx {
-			continue
-		}
-		if m.Role == "bot" && m.BotID == j.Bot.ID {
-			out = append(out, kritrim.Message{Role: kritrim.RoleAssistant, Content: m.Content})
-			continue
-		}
-		speaker := who.Name
-		if m.Role == "bot" {
-			if names[m.BotID] == "" {
-				if mb, err := r.store.GetBot(ctx, j.Group.SpaceID, m.BotID); err == nil {
-					names[m.BotID] = mb.Name
-				}
-			}
-			speaker = names[m.BotID]
-		}
-		out = append(out, kritrim.Message{Role: kritrim.RoleUser, Content: speaker + ": " + m.Content})
-	}
+	out, links := r.groupView(ctx, j, who, msgs, names, idx, idx+1)
 	return out, who.Name + ": " + msgs[idx].Content, links, true
 }
 
