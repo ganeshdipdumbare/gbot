@@ -206,6 +206,9 @@ fun Composer(
             }
         }
     }
+    val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) takePhoto.launch(null) else app.toast("Camera permission is needed to take a photo", true)
+    }
 
     val text = value.text
     val suggestions = remember(text, mentionable, skills) {
@@ -281,7 +284,8 @@ fun Composer(
                     }, leadingIcon = { Icon("folder", color = g.ink2) })
                     DropdownMenuItem({ Text("Take photo", style = T.body) }, {
                         menu = false
-                        takePhoto.launch(null)
+                        if (ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) takePhoto.launch(null)
+                        else camPerm.launch(Manifest.permission.CAMERA)
                     }, leadingIcon = { Icon("camera", color = g.ink2) })
                     DropdownMenuItem({ Text("Photo or video", style = T.body) }, {
                         menu = false

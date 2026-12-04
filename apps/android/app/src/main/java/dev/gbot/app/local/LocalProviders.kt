@@ -34,6 +34,7 @@ data class ToolSchema(val name: String, val description: String, val parameters:
 data class ToolCall(val id: String, val name: String, val arguments: JsonObject)
 
 data class Turn(val text: String, val calls: List<ToolCall>)
+data class InputImage(val mime: String, val bytes: ByteArray)
 
 /**
  * Providers you connect yourself. The keys stay in this app's private
@@ -153,6 +154,7 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
         system: String,
         history: List<Message>,
         prompt: String,
+        images: List<InputImage>,
         tools: List<ToolSchema>,
         onText: (String) -> Unit,
         execute: suspend (ToolCall) -> String,
@@ -163,14 +165,15 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
         val base = p.baseUrl.trimEnd('/').ifBlank { defaultBase(p.kind) }
         val extra = providerHeaders(base, sessionId?.takeIf { it.isNotBlank() } ?: p.id)
         when (p.kind) {
-            "anthropic" -> anthropic(base, key, model, system, history, prompt, tools, onText, execute, beforeDone, extra)
-            "gemini" -> gemini(base, key, model, system, history, prompt, tools, onText, execute, beforeDone, extra)
-            else -> openai(base, key, model, system, history, prompt, tools, onText, execute, beforeDone, extra)
+            "anthropic" -> anthropic(base, key, model, system, history, prompt, images, tools, onText, execute, beforeDone, extra)
+            "gemini" -> gemini(base, key, model, system, history, prompt, images, tools, onText, execute, beforeDone, extra)
+            else -> openai(base, key, model, system, history, prompt, images, tools, onText, execute, beforeDone, extra)
         }
     }
 
     private suspend fun openai(
         base: String, key: String, model: String, system: String, history: List<Message>, prompt: String,
+        images: List<InputImage>,
         tools: List<ToolSchema>, onText: (String) -> Unit, execute: suspend (ToolCall) -> String,
         beforeDone: (String) -> String?,
         extraHeaders: Map<String, String> = emptyMap(),
@@ -178,7 +181,7 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
         val messages = mutableListOf<JsonObject>()
         messages += buildJsonObject { put("role", "system"); put("content", system) }
         history.forEach { messages += wireOpenAI(it) }
-        messages += buildJsonObject { put("role", "user"); put("content", prompt) }
+        messages += openAIUser(prompt, images)
         val toolJson = tools.map { t ->
             buildJsonObject {
                 put("type", "function")
@@ -248,13 +251,14 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
 
     private suspend fun anthropic(
         base: String, key: String, model: String, system: String, history: List<Message>, prompt: String,
+        images: List<InputImage>,
         tools: List<ToolSchema>, onText: (String) -> Unit, execute: suspend (ToolCall) -> String,
         beforeDone: (String) -> String?,
         extraHeaders: Map<String, String> = emptyMap(),
     ): String {
         val messages = mutableListOf<JsonObject>()
         history.forEach { messages += wireAnthropic(it) }
-        messages += buildJsonObject { put("role", "user"); put("content", prompt) }
+        messages += anthropicUser(prompt, images)
         val toolJson = tools.map { t ->
             buildJsonObject { put("name", t.name); put("description", t.description); put("input_schema", t.parameters) }
         }
@@ -331,13 +335,14 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
 
     private suspend fun gemini(
         base: String, key: String, model: String, system: String, history: List<Message>, prompt: String,
+        images: List<InputImage>,
         tools: List<ToolSchema>, onText: (String) -> Unit, execute: suspend (ToolCall) -> String,
         beforeDone: (String) -> String?,
         extraHeaders: Map<String, String> = emptyMap(),
     ): String {
         val contents = mutableListOf<JsonObject>()
         history.forEach { contents += wireGemini(it) }
-        contents += buildJsonObject { put("role", "user"); putJsonArray("parts") { addJsonObject { put("text", prompt) } } }
+        contents += geminiUser(prompt, images)
         val toolJson = tools.map { t ->
             buildJsonObject { put("name", t.name); put("description", t.description); put("parameters", t.parameters) }
         }
@@ -426,6 +431,56 @@ class LocalProviders(private val ctx: Context, private val db: LocalDb) {
     private fun wireGemini(m: Message): JsonObject = buildJsonObject {
         put("role", if (m.role == "user") "user" else "model")
         putJsonArray("parts") { addJsonObject { put("text", m.content) } }
+    }
+
+    private fun openAIUser(prompt: String, images: List<InputImage>): JsonObject = buildJsonObject {
+        put("role", "user")
+        if (images.isEmpty()) {
+            put("content", prompt)
+        } else {
+            putJsonArray("content") {
+                addJsonObject { put("type", "text"); put("text", prompt) }
+                images.forEach { img ->
+                    val b64 = java.util.Base64.getEncoder().encodeToString(img.bytes)
+                    addJsonObject {
+                        put("type", "image_url")
+                        putJsonObject("image_url") { put("url", "data:${img.mime};base64,$b64") }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun anthropicUser(prompt: String, images: List<InputImage>): JsonObject = buildJsonObject {
+        put("role", "user")
+        putJsonArray("content") {
+            addJsonObject { put("type", "text"); put("text", prompt) }
+            images.forEach { img ->
+                addJsonObject {
+                    put("type", "image")
+                    putJsonObject("source") {
+                        put("type", "base64")
+                        put("media_type", img.mime)
+                        put("data", java.util.Base64.getEncoder().encodeToString(img.bytes))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun geminiUser(prompt: String, images: List<InputImage>): JsonObject = buildJsonObject {
+        put("role", "user")
+        putJsonArray("parts") {
+            addJsonObject { put("text", prompt) }
+            images.forEach { img ->
+                addJsonObject {
+                    putJsonObject("inline_data") {
+                        put("mime_type", img.mime)
+                        put("data", java.util.Base64.getEncoder().encodeToString(img.bytes))
+                    }
+                }
+            }
+        }
     }
 
     /**

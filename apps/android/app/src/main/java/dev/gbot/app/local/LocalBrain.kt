@@ -189,15 +189,16 @@ class LocalBrain(
         }
     }
 
-    fun launch(bot: Bot, prompt: String) = start(Work(bot.id, prompt))
+    fun launch(bot: Bot, prompt: String, attachmentIds: List<String> = emptyList()) =
+        start(Work(bot.id, prompt, attachmentIds = attachmentIds))
 
     fun launchRoutine(bot: Bot, prompt: String) = start(Work(bot.id, prompt, kind = "routine"))
 
     fun launchSlack(bot: Bot, prompt: String, target: SlackTarget) =
         start(Work(bot.id, prompt, kind = "slack", slack = target))
 
-    fun launchGroup(group: Group, bot: Bot, prompt: String, depth: Int) =
-        start(Work(bot.id, prompt, groupId = group.id, depth = depth, kind = "group"))
+    fun launchGroup(group: Group, bot: Bot, prompt: String, depth: Int, attachmentIds: List<String> = emptyList()) =
+        start(Work(bot.id, prompt, groupId = group.id, depth = depth, kind = "group", attachmentIds = attachmentIds))
 
     fun queueFor(chat: String): List<QueueItem> = queues[chat].orEmpty().toList()
 
@@ -651,7 +652,8 @@ class LocalBrain(
                             log("provider ${model.provider.name} ${model.name}")
                             withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
                                 api.providers.run(
-                                    model.provider, model.name, system, groupHistory(history, group, bot), asked, tools.schemas + mcpTools,
+                                    model.provider, model.name, system, groupHistory(history, group, bot), asked,
+                                    providerImages(w.attachmentIds), tools.schemas + mcpTools,
                                     onText = {},
                                     execute = { call -> executeTool(tools, rs, bot, group, call.name, call.arguments.toJson(), ::stage) },
                                     beforeDone = rs::beforeDone,
@@ -852,7 +854,7 @@ class LocalBrain(
         history: List<GMessage>,
     ): String = api.providers.run(
         model.provider, model.name, planSystem(bot, group), emptyList(),
-        planAsk(prompt, history, group, bot), emptyList(),
+        planAsk(prompt, history, group, bot), emptyList(), emptyList(),
         onText = {},
         execute = { "" },
         sessionId = group?.id ?: bot.id,
@@ -1115,7 +1117,7 @@ class LocalBrain(
 
     /** One plain call to the model, with no tools or history: planning aside, used to check work. */
     private suspend fun oneShot(model: BrainModel?, priority: Int, system: String, prompt: String, maxTokens: Int): String = when (model) {
-        is BrainModel.Remote -> api.providers.run(model.provider, model.name, system, emptyList(), prompt, emptyList(), onText = {}, execute = { "" })
+        is BrainModel.Remote -> api.providers.run(model.provider, model.name, system, emptyList(), prompt, emptyList(), emptyList(), onText = {}, execute = { "" })
         is BrainModel.Local -> withContext(Dispatchers.IO) {
             val config = ConversationConfig(
                 systemInstruction = Contents.of(system), initialMessages = emptyList(), tools = emptyList(),
@@ -1610,6 +1612,23 @@ class LocalBrain(
 
     private fun now(): String = java.time.Instant.now().toString()
 
+    /** Loads image attachments for provider multimodal input in phone mode. */
+    private fun providerImages(ids: List<String>): List<InputImage> {
+        if (ids.isEmpty()) return emptyList()
+        val dir = File(ctx.filesDir, "attachments")
+        val out = ArrayList<InputImage>(ids.size)
+        for (id in ids.distinct()) {
+            val f = File(dir, id)
+            if (!f.isFile) continue
+            val meta = runCatching { File(dir, "$id.meta").readLines() }.getOrNull().orEmpty()
+            val mime = meta.getOrNull(0).orEmpty().ifBlank { "application/octet-stream" }
+            if (!mime.startsWith("image/")) continue
+            val bytes = runCatching { f.readBytes() }.getOrNull() ?: continue
+            if (bytes.isNotEmpty()) out += InputImage(mime = mime, bytes = bytes)
+        }
+        return out
+    }
+
     private fun log(msg: String, e: Throwable? = null) {
         if (e == null) Log.i(TAG, msg) else Log.w(TAG, msg, e)
     }
@@ -1827,6 +1846,8 @@ data class Work(
     val slack: SlackTarget? = null,
     /** Set when the bot that sent this message had read outside text. */
     val untrusted: Boolean = false,
+    /** Local attachment blobs shared with this request (for provider vision). */
+    val attachmentIds: List<String> = emptyList(),
     val tries: Int = 0,
     /** Saved while steered, so a restart runs it ahead of the line. */
     val steered: Boolean = false,

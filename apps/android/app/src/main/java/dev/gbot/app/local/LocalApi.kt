@@ -260,7 +260,7 @@ class LocalApi(
             content = content, createdAt = Instant.now().toString(), data = data,
         )
         db.putMessage(m)
-        brain.launch(bot, (text.ifBlank { content }) + localFileNotes(meta))
+        brain.launch(bot, (text.ifBlank { content }) + localFileNotes(meta), meta.map { it.blob })
         m
     }
 
@@ -541,7 +541,7 @@ class LocalApi(
         val prompt = mentionText + localFileNotes(meta)
         val members = g.botIds.mapNotNull { db.bot(it) }
         val targets = members.filter { Mentions.matches(mentionText, it.name) }.ifEmpty { members.take(1) }
-        targets.forEach { brain.launchGroup(g, it, prompt, 0) }
+        targets.forEach { brain.launchGroup(g, it, prompt, 0, meta.map { it.blob }) }
         m
     }
 
