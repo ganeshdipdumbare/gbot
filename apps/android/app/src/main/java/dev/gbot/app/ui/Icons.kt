@@ -34,6 +34,7 @@ private val glyphs: Map<String, Glyph> = mapOf(
     "menu" to Glyph(listOf("M4 7h16M4 12h16M4 17h10")),
     "dice" to Glyph(listOf(rect(4f, 4f, 16f, 16f, 5f)), listOf(circle(9f, 9f, 1.2f), circle(15f, 15f, 1.2f), circle(15f, 9f, 1.2f), circle(9f, 15f, 1.2f))),
     "pin" to Glyph(listOf("M14 4l6 6-3 1-4 4 .5 4-2.5.5L4 13l.5-2.5 4 .5 4-4zM4 20l5-5")),
+    "star" to Glyph(emptyList(), listOf("M12 3.2l2.4 5.1 5.6.6-4.2 3.8 1.2 5.5L12 15.6 7 18.2l1.2-5.5L4 9l5.6-.6z")),
     "unread" to Glyph(listOf(circle(12f, 12f, 8f)), listOf(circle(12f, 12f, 2.5f))),
     "eye" to Glyph(listOf("M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6S2.5 12 2.5 12z", circle(12f, 12f, 2.5f))),
     "eyeOff" to Glyph(listOf("M3 3l18 18M10.6 6.2A9.7 9.7 0 0112 6c6 0 9.5 6 9.5 6a15 15 0 01-3 3.5M6.5 7.6A15.5 15.5 0 002.5 12s3.5 6 9.5 6a9.8 9.8 0 004.2-.9")),

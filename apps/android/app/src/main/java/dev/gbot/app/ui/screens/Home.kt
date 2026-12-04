@@ -134,11 +134,13 @@ fun HomeScreen(nav: NavHostController) {
 
     val initials = (s.me?.name ?: "").split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("").ifEmpty { (s.me?.email?.firstOrNull()?.uppercaseChar() ?: '?').toString() }
     val visible = s.bots.filter { it.id !in s.hidden }
-    val mainBot = s.bots.find { it.isMain }
+    val mainBot = visible.find { it.isMain }
     val hidden = s.bots.filter { it.id in s.hidden }
     val needle = q.trim().lowercase()
     fun match(vararg xs: String?) = needle.isEmpty() || xs.any { it?.lowercase()?.contains(needle) == true }
-    val bots = visible.filter { match(it.name, it.title) }
+    // Main bot sits in the featured slot above the list when not searching.
+    val showFeatured = needle.isEmpty() && mainBot != null
+    val bots = visible.filter { (!showFeatured || !it.isMain) && match(it.name, it.title) }
     val groups = s.groups.filter { match(it.name) }
     val open = { k: String -> nav.navigate(R.chat(k)) }
     val hair = g.line.copy(alpha = g.line.alpha * 0.7f)
@@ -173,8 +175,17 @@ fun HomeScreen(nav: NavHostController) {
                 if (s.loaded && needle.isNotEmpty() && bots.isEmpty() && groups.isEmpty()) item("nomatch") {
                     Text("Nothing matches “$q”.", style = T.small, color = g.ink2, modifier = Modifier.fillMaxWidth().padding(top = 32.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
+                if (s.loaded && showFeatured) item("featured") {
+                    FeaturedBot(
+                        mainBot!!,
+                        s.presence[mainBot.id],
+                        s.computers[mainBot.id]?.state == "on",
+                        onClick = { open(mainBot.id) },
+                        onLong = { menu = mainBot },
+                    )
+                }
                 items(bots, key = { it.id }) { b ->
-                    // A bot that starts working moves up the roster; let it
+                    // A recently contacted bot moves up the roster; let it
                     // travel instead of jumping.
                     Box(Modifier.animateItem(fadeInSpec = Motion.quick(), placementSpec = Motion.placement, fadeOutSpec = Motion.fast())) {
                         BotRow(b, s.presence[b.id], s.computers[b.id]?.state == "on", s.unread[b.id] ?: 0, onClick = { open(b.id) }, onLong = { menu = b })
@@ -295,24 +306,47 @@ private fun Badge(n: Int) {
     }
 }
 
+/** The main bot, large and centered above the recently-contacted list. */
+@Composable
+private fun FeaturedBot(b: Bot, p: Presence?, computerOn: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    val g = LocalG.current
+    Column(
+        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp).clip(RoundedCornerShape(18.dp)).pressable(onLong = onLong, onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+            Gbot(b.look, b.id, 96, mood = moodOf(p, b), live = p?.live == true || computerOn, sharedKey = "bot:${b.id}")
+            Box(
+                Modifier.align(Alignment.BottomEnd).offset(x = (-4).dp, y = (-4).dp).size(28.dp).clip(CircleShape)
+                    .background(Color(0xFFFF8A3D)).border(2.dp, g.chrome, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon("star", size = 14.dp, color = Color.White)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(b.name, style = T.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, letterSpacing = (-0.2).sp), color = g.ink)
+    }
+}
+
 @Composable
 private fun RowShell(onClick: () -> Unit, onLong: () -> Unit, avatar: @Composable () -> Unit, name: String, pinned: Boolean, time: String, line: String, lineColor: Color, bold: Boolean, unread: Int) {
     val g = LocalG.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).pressable(onLong = onLong, onClick = onClick).padding(horizontal = 10.dp, vertical = 9.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).pressable(onLong = onLong, onClick = onClick).padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) { avatar() }
-        Spacer(Modifier.width(12.dp))
+        Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) { avatar() }
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, style = T.body.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp), color = g.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text(name, style = T.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, letterSpacing = (-0.1).sp), color = g.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (pinned) { Spacer(Modifier.width(5.dp)); Icon("pin", size = 12.dp, color = g.ink3) }
                 }
-                if (time.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Text(time, style = T.tiny, color = g.ink3) }
+                if (time.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Text(time, style = T.tiny.copy(fontSize = 12.sp), color = g.ink3) }
             }
-            Spacer(Modifier.height(1.dp))
+            Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AnimatedContent(
                     line,
@@ -320,7 +354,7 @@ private fun RowShell(onClick: () -> Unit, onLong: () -> Unit, avatar: @Composabl
                     label = "status",
                     modifier = Modifier.weight(1f),
                 ) { text ->
-                    Text(text, style = T.small.copy(fontSize = 13.5.sp, fontWeight = if (bold) FontWeight.Medium else null), color = lineColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(text, style = T.small.copy(fontSize = 14.sp, fontWeight = if (bold) FontWeight.Medium else null), color = lineColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (unread > 0) { Spacer(Modifier.width(8.dp)); Badge(unread) }
             }
@@ -334,7 +368,7 @@ fun BotRow(b: Bot, p: Presence?, computerOn: Boolean, unread: Int, onClick: () -
     val busy = isBusy(p)
     val blocked = p?.state == "blocked"
     RowShell(
-        onClick, onLong, { Gbot(b.look, b.id, 56, mood = moodOf(p, b), live = p?.live == true || computerOn, sharedKey = "bot:${b.id}") },
+        onClick, onLong, { Gbot(b.look, b.id, 68, mood = moodOf(p, b), live = p?.live == true || computerOn, sharedKey = "bot:${b.id}") },
         b.name, b.pinned, timeAgoLive(b.lastMessage?.createdAt),
         if (busy) statusOf(p!!) else preview(b.lastMessage?.content).ifEmpty { b.title.ifEmpty { "General-purpose bot" } },
         if (busy) (if (blocked) g.danger else g.live) else if (unread > 0) g.ink else g.ink2, busy || unread > 0, unread,
@@ -347,7 +381,7 @@ private fun GroupRow(gr: Group, bots: List<Bot>, presence: Map<String, Presence>
     val members = gr.botIds.mapNotNull { id -> bots.find { it.id == id } }
     val working = members.find { presence[it.id]?.state in listOf("thinking", "working") }
     RowShell(
-        onClick, onLong, { Stack(members, 32, presence) }, gr.name, false, timeAgoLive(gr.lastMessage?.createdAt),
+        onClick, onLong, { Stack(members, 38, presence) }, gr.name, false, timeAgoLive(gr.lastMessage?.createdAt),
         if (working != null) "${working.name} is ${presence[working.id]?.state}…" else preview(gr.lastMessage?.content).ifEmpty { members.joinToString(", ") { it.name } },
         if (working != null) g.live else if (unread > 0) g.ink else g.ink2, working != null || unread > 0, unread,
     )
@@ -356,9 +390,9 @@ private fun GroupRow(gr: Group, bots: List<Bot>, presence: Map<String, Presence>
 @Composable
 private fun SkeletonRow() {
     val g = LocalG.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(56.dp).shimmer().clip(CircleShape).background(g.surface2))
-        Spacer(Modifier.width(12.dp))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(68.dp).shimmer().clip(CircleShape).background(g.surface2))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.shimmer(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.width(110.dp).height(12.dp).clip(RoundedCornerShape(6.dp)).background(g.surface2))
             Box(Modifier.width(180.dp).height(10.dp).clip(RoundedCornerShape(6.dp)).background(g.surface2))

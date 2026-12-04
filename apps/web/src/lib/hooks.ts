@@ -53,14 +53,16 @@ export const presenceText: Record<Presence["state"], string> = {
   done: "Done!",
 };
 
+/** Roster timestamp: clock time today, "Yesterday", or "MMM d". */
 export function timeAgo(iso?: string) {
   if (!iso) return "";
-  const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return "now";
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  if (s < 604800) return `${Math.floor(s / 86400)}d`;
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const d = new Date(iso);
+  const now = new Date();
+  const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((start(now) - start(d)) / 86_400_000);
+  if (days === 0) return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hour12: false });
+  if (days === 1) return "Yesterday";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 export function useMediaQuery(q: string) {

@@ -497,7 +497,7 @@ fun NowTicker(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalNow provides now, content = content)
 }
 
-/** "2m" that becomes "3m" on its own. */
+/** Roster timestamp: clock time today, "Yesterday", or "MMM d". */
 @Composable
 fun timeAgoLive(iso: String?): String {
     val now = LocalNow.current
@@ -506,13 +506,13 @@ fun timeAgoLive(iso: String?): String {
 
 fun timeAgo(iso: String?, nowMs: Long = System.currentTimeMillis()): String {
     val at = parseTime(iso) ?: return ""
-    val s = Duration.between(at, Instant.ofEpochMilli(nowMs)).seconds
+    val z = ZoneId.systemDefault()
+    val day = at.atZone(z).toLocalDate()
+    val today = Instant.ofEpochMilli(nowMs).atZone(z).toLocalDate()
     return when {
-        s < 60 -> "now"
-        s < 3600 -> "${s / 60}m"
-        s < 86400 -> "${s / 3600}h"
-        s < 604800 -> "${s / 86400}d"
-        else -> DateTimeFormatter.ofPattern("MMM d").withZone(ZoneId.systemDefault()).format(at)
+        day == today -> DateTimeFormatter.ofPattern("H:mm").withZone(z).format(at)
+        day == today.minusDays(1) -> "Yesterday"
+        else -> DateTimeFormatter.ofPattern("MMM d").withZone(z).format(at)
     }
 }
 

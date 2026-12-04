@@ -43,9 +43,9 @@ data class State(
 )
 
 private fun lastAt(m: Message?, createdAt: String) = m?.createdAt ?: createdAt
-// The main bot stays first, then pinned, then in creation order (recently created at the bottom).
+// The main bot stays first, then pinned, then the most recently contacted.
 private fun sortBots(b: List<Bot>) =
-    b.sortedWith(compareBy<Bot>({ !it.isMain }, { !it.pinned }, { it.createdAt }, { it.id }))
+    b.sortedWith(compareBy<Bot>({ !it.isMain }, { !it.pinned }).thenByDescending { lastAt(it.lastMessage, it.createdAt) })
 private fun sortGroups(g: List<Group>) = g.sortedByDescending { lastAt(it.lastMessage, it.createdAt) }
 
 /**
@@ -95,7 +95,7 @@ class Store(private var api: Api, context: Context) {
         if (m.role != "user" && m.role != "bot") return
         set { s ->
             if (m.groupId != null) s.copy(groups = sortGroups(s.groups.map { if (it.id == m.groupId) it.copy(lastMessage = m) else it }))
-            else s.copy(bots = s.bots.map { if (it.id == m.botId) it.copy(lastMessage = m) else it })
+            else s.copy(bots = sortBots(s.bots.map { if (it.id == m.botId) it.copy(lastMessage = m) else it }))
         }
     }
 

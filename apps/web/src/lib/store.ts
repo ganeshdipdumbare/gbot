@@ -42,12 +42,12 @@ export function useStore<T>(sel: (s: State) => T): T {
 
 const lastAt = (x: { lastMessage?: Message; createdAt: string }) => x.lastMessage?.createdAt ?? x.createdAt;
 // The main bot stays first, as the server orders it; then pinned, then
-// in creation order (oldest first, recently created at the bottom).
+// the most recently contacted.
 const sortBots = (bots: Bot[]) =>
   [...bots].sort((a, b) =>
     a.main !== b.main ? (a.main ? -1 : 1)
       : a.pinned !== b.pinned ? (a.pinned ? -1 : 1)
-        : a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+        : lastAt(b).localeCompare(lastAt(a)));
 const sortGroups = (gs: Group[]) => [...gs].sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
 
 export function upsertBot(bot: Bot) {
@@ -78,7 +78,7 @@ export const keyOf = (m: Message): ChatKey => (m.groupId ? groupKey(m.groupId) :
 function touchLast(m: Message) {
   if (m.role !== "user" && m.role !== "bot") return;
   if (m.groupId) set((s) => ({ groups: sortGroups(s.groups.map((g) => (g.id === m.groupId ? { ...g, lastMessage: m } : g))) }));
-  else set((s) => ({ bots: s.bots.map((b) => (b.id === m.botId ? { ...b, lastMessage: m } : b)) }));
+  else set((s) => ({ bots: sortBots(s.bots.map((b) => (b.id === m.botId ? { ...b, lastMessage: m } : b))) }));
 }
 
 export function addMessage(m: Message) {

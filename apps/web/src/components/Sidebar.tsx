@@ -171,9 +171,9 @@ export function Sidebar({ activeId, compact, onSelect, onHatch, onSettings, onSe
           <div className={compact ? "flex flex-col items-center gap-1 pt-1" : "space-y-px"} aria-hidden>
             {[0, 1, 2, 3].map((i) => compact
               ? <Skeleton key={i} className="size-12 rounded-full!" />
-              : <div key={i} className="flex items-center gap-3 p-2">
-                  <Skeleton className="size-14 rounded-full!" />
-                  <div className="flex-1 space-y-1.5"><Skeleton className="h-3 w-24" /><Skeleton className="h-2.5 w-36" /></div>
+              : <div key={i} className="flex items-center gap-3.5 p-2.5">
+                  <Skeleton className="size-[68px] rounded-full!" />
+                  <div className="flex-1 space-y-1.5"><Skeleton className="h-3.5 w-24" /><Skeleton className="h-3 w-36" /></div>
                 </div>)}
           </div>
         )}
@@ -189,7 +189,7 @@ export function Sidebar({ activeId, compact, onSelect, onHatch, onSettings, onSe
                 onClick={() => onSelect(b.id)}
                 onMenu={(e) => openMenu(e, b)}
                 onHover={(el) => hover(el, b.name, b.title || "General-purpose bot")}
-                avatar={<BotAvatar bot={b} size={compact ? 48 : 58} p={live && !bp?.live ? { state: bp?.state ?? "idle", live: true } : bp} />}
+                avatar={<BotAvatar bot={b} size={compact ? 52 : 68} p={live && !bp?.live ? { state: bp?.state ?? "idle", live: true } : bp} />}
                 name={b.name}
                 titleText={b.title ? `${b.name} — ${b.title}` : b.name}
                 pinned={b.pinned}
@@ -219,7 +219,7 @@ export function Sidebar({ activeId, compact, onSelect, onHatch, onSettings, onSe
                       active={groupKey(g.id) === activeId}
                       onClick={() => onSelect(groupKey(g.id))}
                       onHover={(el) => hover(el, g.name, members.map((b) => b.name).join(", "))}
-                      avatar={<div className={`${compact ? "size-12" : "size-[58px]"} grid place-items-center transition-transform duration-200 ease-out group-hover:scale-[1.03]`}><Stack bots={members} size={compact ? 28 : 32} presence={presence} /></div>}
+                      avatar={<div className={`${compact ? "size-[52px]" : "size-[68px]"} grid place-items-center transition-transform duration-200 ease-out group-hover:scale-[1.03]`}><Stack bots={members} size={compact ? 30 : 38} presence={presence} /></div>}
                       name={g.name}
                       titleText={`${g.name} — ${members.map((b) => b.name).join(", ")}`}
                       time={timeAgo(g.lastMessage?.createdAt)}
@@ -334,7 +334,7 @@ function preview(b: Bot, p?: Presence) {
   return b.title || "New bot";
 }
 
-const BotAvatar = memo(function BotAvatar({ bot, p, size = 58 }: { bot: Bot; p?: Presence; size?: number }) {
+const BotAvatar = memo(function BotAvatar({ bot, p, size = 68 }: { bot: Bot; p?: Presence; size?: number }) {
   return (
     <div className="relative shrink-0 transition-transform duration-200 ease-out group-hover:scale-[1.04]">
       <Gbot look={bot.look} seed={bot.id} size={size} mood={moodOf(p, bot)} />
@@ -376,17 +376,17 @@ function Row({ compact, active, onClick, onMenu, onHover, avatar, name, titleTex
       onFocus={(e) => onHover?.(e.currentTarget)} onBlur={() => onHover?.(null)}
       aria-label={titleText}
       aria-current={active ? "page" : undefined}
-      className={`group w-full flex items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors duration-[120ms] cursor-pointer ${active ? "bg-selected" : "hover:bg-hover"}`}
+      className={`group w-full flex items-center gap-3.5 rounded-xl px-2.5 py-2.5 text-left transition-colors duration-[120ms] cursor-pointer ${active ? "bg-selected" : "hover:bg-hover"}`}
     >
       {avatar}
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <span className={`text-[15px] leading-5 truncate ${unread ? "font-semibold" : "font-medium"}`}>{name}</span>
+          <span className="text-[16px] leading-5 truncate font-semibold">{name}</span>
           {pinned && <span className="text-ink-3 shrink-0 [&_svg]:size-3"><Icon.pin /></span>}
           <span className="ml-auto text-[12px] leading-4 text-ink-3 shrink-0">{time}</span>
         </div>
-        <div className="flex items-center gap-2">
-          <div className={`flex-1 text-[13px] leading-[18px] truncate ${busy || unread ? "text-ink-2" : "text-ink-3"}`}>{preview}</div>
+        <div className="flex items-center gap-2 mt-0.5">
+          <div className={`flex-1 text-[14px] leading-[18px] truncate ${busy || unread ? "text-ink-2" : "text-ink-3"}`}>{preview}</div>
           {unread > 0 && (
             <span className="shrink-0 min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-white text-[11px] font-semibold leading-[18px] text-center" aria-label={`${unread} unread`}>
               {unread > 99 ? "99+" : unread}
