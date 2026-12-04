@@ -183,6 +183,7 @@ class GbotApp : Application() {
         localApi = local
         api = local
         store.use(local)
+        voice.invalidateInfo()
         runCatching { live.stop() }
         LiveService.stop(this)
         store.setConnected(true)
@@ -202,6 +203,7 @@ class GbotApp : Application() {
         mode = Mode.Server
         api = remote
         store.use(remote)
+        voice.invalidateInfo()
         store.reset()
         store.setConnected(false)
         if (url != null) http.server = url

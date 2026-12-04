@@ -102,7 +102,7 @@ class Store(private var api: Api, context: Context) {
     fun addMessage(m: Message) {
         val k = keyOf(m)
         set { s ->
-            val list = s.messages[k] ?: return@set s
+            val list = s.messages[k].orEmpty()
             if (list.any { it.id == m.id }) return@set s
             // Swap an optimistic copy for the real one.
             val i = if (m.role == "user") list.indexOfFirst { it.pending && it.content == m.content } else -1

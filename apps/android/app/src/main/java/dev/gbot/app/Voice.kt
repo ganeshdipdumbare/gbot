@@ -117,7 +117,11 @@ class Voice(private val context: Context) {
         engine.setSpeechRate(1.02f)
         val done = CompletableDeferred<Unit>()
         speakDone = done
-        engine.speak(t, TextToSpeech.QUEUE_FLUSH, null, "gbot")
+        val queued = engine.speak(t, TextToSpeech.QUEUE_FLUSH, null, "gbot")
+        if (queued == TextToSpeech.ERROR) {
+            if (speakDone === done) speakDone = null
+            return
+        }
         try {
             done.await()
         } finally {

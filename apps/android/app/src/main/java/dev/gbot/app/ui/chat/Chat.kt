@@ -57,11 +57,14 @@ import dev.gbot.app.Mode
 import dev.gbot.app.data.ChatKey
 import dev.gbot.app.data.groupKey
 import dev.gbot.app.data.isGroupKey
+import dev.gbot.app.data.keyOf
 import dev.gbot.app.net.Bot
 import dev.gbot.app.net.Group
 import dev.gbot.app.net.Message
 import dev.gbot.app.net.QueueItem
+import dev.gbot.app.net.json
 import dev.gbot.app.net.s
+import kotlinx.serialization.json.decodeFromJsonElement
 import dev.gbot.app.ui.Gbot
 import dev.gbot.app.ui.home
 import dev.gbot.app.ui.Icon
@@ -120,19 +123,16 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
     LaunchedEffect(key) {
         app.events.bus.collect { e ->
             if (e.s("type") != "message_done") return@collect
-            val d = e["data"] as? kotlinx.serialization.json.JsonObject ?: return@collect
-            // Local encodes with encodeDefaults=false, so role "bot" is omitted.
-            val role = d.s("role") ?: "bot"
-            if (role != "bot") return@collect
-            val k = e.s("groupId")?.let(::groupKey) ?: e.s("botId")
-                ?: d.s("groupId")?.let(::groupKey) ?: d.s("botId")
+            val raw = e["data"] as? kotlinx.serialization.json.JsonObject ?: return@collect
+            val m = runCatching { json.decodeFromJsonElement(Message.serializer(), raw) }.getOrNull()
+                ?: return@collect
+            if (m.role != "bot") return@collect
+            val k = e.s("groupId")?.let(::groupKey) ?: e.s("botId") ?: keyOf(m)
             if (k != key || !app.store.foreground) return@collect
-            val botId = e.s("botId") ?: d.s("botId")
-            val b = app.store.now.bots.find { it.id == botId }
-            val content = d.s("content").orEmpty()
+            val b = app.store.now.bots.find { it.id == (e.s("botId") ?: m.botId) }
             // LiveCall already speaks replies for an active call on this chat.
             if (LiveCallController.activeChat == key) return@collect
-            if (b?.readAloud == true && content.isNotBlank()) runCatching { app.voice.speak(content, b.voice) }
+            if (b?.readAloud == true && m.content.isNotBlank()) runCatching { app.voice.speak(m.content, b.voice) }
         }
     }
 

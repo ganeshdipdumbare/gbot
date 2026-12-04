@@ -299,10 +299,9 @@ func TestQueueSteer(t *testing.T) {
 	until("first to start", func() bool { return item("first").Status == "running" })
 	send("also check the weather")
 	steer("also check the weather")
-	until("the first reply", func() bool { return len(replies()) == 1 && item("first").Status == "done" })
-	if got := item("also check the weather").Status; got != "done" {
-		t.Fatalf("steered message: %q, want done", got)
-	}
+	until("the first reply and its steered message", func() bool {
+		return len(replies()) == 1 && item("first").Status == "done" && item("also check the weather").Status == "done"
+	})
 	sess, err := store.NewSessions(st).Load(ctx, "bot:"+bot.ID)
 	if err != nil {
 		t.Fatal(err)

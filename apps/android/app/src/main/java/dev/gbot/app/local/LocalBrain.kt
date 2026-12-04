@@ -1529,8 +1529,19 @@ class LocalBrain(
         )
         runCatching { db.putMessage(m) }.onFailure { log("could not save the reply", it) }
         runCatching {
-            emit("message", bot.id, json.encodeToJsonElement(m), group?.id)
-            emit("message_done", bot.id, json.encodeToJsonElement(m.copy(streaming = false)), group?.id)
+            // Build the payload by hand so role/content stay present even when
+            // Json.encodeDefaults is false (default "bot" would otherwise be omitted).
+            val data = buildJsonObject {
+                put("id", m.id)
+                put("botId", bot.id)
+                if (group != null) put("groupId", group.id)
+                put("role", "bot")
+                put("content", content)
+                put("createdAt", m.createdAt)
+                put("streaming", false)
+            }
+            emit("message", bot.id, data, group?.id)
+            emit("message_done", bot.id, data, group?.id)
         }.onFailure { log("could not show the reply", it) }
     }
 

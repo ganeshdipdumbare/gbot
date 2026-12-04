@@ -587,10 +587,13 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 	qStatus, qErr := "error", ""
 	var carriedMu sync.Mutex
 	defer func() {
-		r.finishQueue(j, qStatus, qErr)
+		// Finish steered/carried items first so a waiter never sees the
+		// primary turn done while a message it pulled in is still "running".
 		carriedMu.Lock()
-		defer carriedMu.Unlock()
-		r.finishCarried(j.carried, qStatus, qErr)
+		carried := append([]Job(nil), j.carried...)
+		carriedMu.Unlock()
+		r.finishCarried(carried, qStatus, qErr)
+		r.finishQueue(j, qStatus, qErr)
 	}()
 	c := j.convo()
 	bg := context.WithoutCancel(ctx)

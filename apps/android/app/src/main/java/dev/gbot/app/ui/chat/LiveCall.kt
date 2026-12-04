@@ -28,7 +28,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +41,9 @@ import dev.gbot.app.GbotApp
 import dev.gbot.app.Mode
 import dev.gbot.app.data.ChatKey
 import dev.gbot.app.data.groupKey
+import dev.gbot.app.data.keyOf
+import dev.gbot.app.net.Message
+import dev.gbot.app.net.json
 import dev.gbot.app.net.s
 import dev.gbot.app.ui.Icon
 import dev.gbot.app.ui.LocalG
@@ -50,8 +52,11 @@ import dev.gbot.app.ui.T
 import dev.gbot.app.ui.tap
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import java.util.Locale
 
 enum class CallPhase { Idle, Listening, Sending, Waiting, Speaking }
@@ -75,6 +80,7 @@ class LiveCallController(
     private var restart = false
     private var busy = false
     private var speakJob: Job? = null
+    private var lastSpokenId: String? = null
     private val ctx get() = app.applicationContext
 
     val available: Boolean get() = SpeechRecognizer.isRecognitionAvailable(ctx)
@@ -93,12 +99,15 @@ class LiveCallController(
         active = true
         activeChat = chatKey
         error = ""
-        // Warm KittenTTS Mini in the background on first call (local mode).
-        if (app.mode == Mode.Local) {
-            app.scope.launch {
+        lastSpokenId = app.store.now.messages[chatKey].orEmpty()
+            .lastOrNull { it.role == "bot" && !it.streaming }?.id
+        // Warm on-device TTS; Kitten assets are optional and must not block the call.
+        app.scope.launch {
+            runCatching { app.voice.systemVoices() }
+            if (app.mode == Mode.Local) {
                 downloadNote = "Preparing voice…"
-                val ok = app.kitten.ensureReady()
-                downloadNote = if (ok) "" else (app.kitten.progress.value.error ?: "")
+                runCatching { app.kitten.ensureReady() }
+                if (active) downloadNote = ""
             }
         }
         listen()
@@ -171,22 +180,21 @@ class LiveCallController(
                 }
             }
             override fun onRmsChanged(rmsdB: Float) { level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
-            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onReadyForSpeech(params: Bundle?) { this@LiveCallController.error = "" }
             override fun onBeginningOfSpeech() {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { phase = CallPhase.Waiting }
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        // Phone-only mode: prefer on-device recognition when the OS has it.
-        if (app.mode == Mode.Local) {
-            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        }
-        sr.startListening(intent)
+        // Do not set EXTRA_PREFER_OFFLINE: without an offline language pack many
+        // phones fail recognition immediately and the call never hears you.
+        sr.startListening(
+            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true),
+        )
         recognizer = sr
     }
 
@@ -196,9 +204,13 @@ class LiveCallController(
         level = 0f
     }
 
-    fun onBotReply(content: String) {
+    /** Speak a finished bot reply once, then resume listening. */
+    fun onBotReply(m: Message) {
         if (!active || !restart) return
-        val text = content.trim()
+        if (m.role != "bot") return
+        if (m.id.isNotEmpty() && m.id == lastSpokenId) return
+        if (m.id.isNotEmpty()) lastSpokenId = m.id
+        val text = m.content.trim()
         if (text.isEmpty()) {
             phase = CallPhase.Listening
             listen()
@@ -215,7 +227,7 @@ class LiveCallController(
             }
             if (!restart || !active) return@launch
             // Brief pause so TTS fully stops before the mic opens.
-            delay(350)
+            delay(450)
             phase = CallPhase.Listening
             listen()
         }
@@ -237,18 +249,28 @@ fun rememberLiveCall(
     call.onStop = onStop
     LaunchedEffect(busy) { call.setBusy(busy) }
     LaunchedEffect(chatKey) {
-        // Events.bus covers server SSE and local-mode LocalBrain emits.
-        app.events.bus.collect { e ->
-            if (!call.active) return@collect
-            if (e.s("type") != "message_done") return@collect
-            val d = e["data"] as? kotlinx.serialization.json.JsonObject ?: return@collect
-            // Local encodes with encodeDefaults=false, so role "bot" is omitted.
-            val role = d.s("role") ?: "bot"
-            if (role != "bot") return@collect
-            val k = e.s("groupId")?.let(::groupKey) ?: e.s("botId")
-                ?: d.s("groupId")?.let(::groupKey) ?: d.s("botId")
-            if (k != chatKey) return@collect
-            call.onBotReply(d.s("content").orEmpty())
+        // Event bus (server SSE + local LocalBrain). Decode Message so omitted
+        // default fields (role=bot with encodeDefaults=false) still match.
+        launch {
+            app.events.bus.collect { e ->
+                if (!call.active) return@collect
+                if (e.s("type") != "message_done") return@collect
+                val raw = e["data"] as? JsonObject ?: return@collect
+                val m = runCatching { json.decodeFromJsonElement(Message.serializer(), raw) }.getOrNull() ?: return@collect
+                if (m.role != "bot") return@collect
+                val k = e.s("groupId")?.let(::groupKey) ?: e.s("botId") ?: keyOf(m)
+                if (k != chatKey) return@collect
+                call.onBotReply(m)
+            }
+        }
+        // Store backup: local emits can race the collector; finished bot rows
+        // in this chat still drive speak.
+        app.store.state.collectLatest { s ->
+            if (!call.active) return@collectLatest
+            val latest = s.messages[chatKey].orEmpty()
+                .lastOrNull { it.role == "bot" && !it.streaming && it.content.isNotBlank() }
+                ?: return@collectLatest
+            call.onBotReply(latest)
         }
     }
     DisposableEffect(call) { onDispose { call.hangUp() } }
