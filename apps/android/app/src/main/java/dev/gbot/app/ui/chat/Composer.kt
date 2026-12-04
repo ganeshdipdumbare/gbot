@@ -2,6 +2,7 @@ package dev.gbot.app.ui.chat
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -14,6 +15,7 @@ import dev.gbot.app.ui.Motion
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.gbot.app.Dictation
 import dev.gbot.app.GbotApp
+import dev.gbot.app.data.ChatKey
+import dev.gbot.app.net.AttachmentMeta
 import dev.gbot.app.net.Bot
 import dev.gbot.app.net.Skill
 import dev.gbot.app.ui.Gbot
@@ -77,27 +81,38 @@ object SkillCache {
 
 private data class Suggestion(val key: String, val label: String, val hint: String?, val insert: String, val bot: Bot?)
 
+private const val MAX_ATTACH = 4
+
 /**
- * The message box: "@" names a bot, "/" at the start picks a skill, the
- * mic dictates, and the button sends (or stops a reply in progress).
+ * The message box: attach files/photos, "@" names a bot, "/" picks a skill,
+ * the mic dictates, the waveform starts a live call, and the button sends
+ * (or stops a reply in progress).
  */
 @Composable
-fun Composer(placeholder: String, busy: Boolean, mentionable: List<Bot>, onSend: (String) -> Unit, onStop: () -> Unit, prefill: String = "") {
+fun Composer(
+    placeholder: String,
+    busy: Boolean,
+    mentionable: List<Bot>,
+    onSend: (String, List<AttachmentMeta>?) -> Unit,
+    onStop: () -> Unit,
+    prefill: String = "",
+    chatKey: ChatKey? = null,
+    botVoice: String? = null,
+) {
     val app = GbotApp.instance
     val g = LocalG.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
-    var skills by remember { mutableStateOf<List<Skill>>(emptyList()) }
     var menu by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { skills = SkillCache.get() }
-
+    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     fun setText(t: String) { value = TextFieldValue(t, TextRange(t.length)) }
-
-    // Text shared in from another app. It waits in the box: sending is
-    // still the person's call.
+    var skills by remember { mutableStateOf(emptyList<Skill>()) }
+    LaunchedEffect(Unit) { skills = SkillCache.get() }
     LaunchedEffect(prefill) { if (prefill.isNotEmpty() && value.text.isEmpty()) setText(prefill) }
+
+    var attachments by remember { mutableStateOf<List<AttachmentMeta>>(emptyList()) }
+    var uploading by remember { mutableStateOf(false) }
 
     val dictation = remember { Dictation(ctx, app.voice, app.api) { t -> val x = value.text; setText((if (x.isNotEmpty()) x.trimEnd() + " " else "") + t) } }
     var mode by remember { mutableStateOf(Dictation.Mode.None) }
@@ -107,6 +122,14 @@ fun Composer(placeholder: String, busy: Boolean, mentionable: List<Bot>, onSend:
     val level by dictation.level.collectAsState()
     LaunchedEffect(dState) { while (dState == Dictation.St.Listening) { dictation.sample(); delay(80) } }
     val listening = dState == Dictation.St.Listening
+
+    val call = if (chatKey != null) rememberLiveCall(
+        chatKey = chatKey,
+        botVoice = botVoice,
+        onSendText = { t -> onSend(t, null) },
+        onStop = onStop,
+        busy = busy,
+    ) else null
 
     fun toggleMic() {
         when (dState) {
@@ -119,6 +142,47 @@ fun Composer(placeholder: String, busy: Boolean, mentionable: List<Bot>, onSend:
     fun mic() {
         if (dState == Dictation.St.Idle && ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) micPerm.launch(Manifest.permission.RECORD_AUDIO)
         else toggleMic()
+    }
+
+    fun uploadUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val room = MAX_ATTACH - attachments.size
+        if (room <= 0) return
+        scope.launch {
+            uploading = true
+            try {
+                for (uri in uris.take(room)) {
+                    val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+                    val mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: continue
+                    val meta = app.api.uploadAttachment(bytes, name, mime)
+                    attachments = attachments + meta
+                }
+            } catch (e: Exception) {
+                app.toast(e.message ?: "Couldn't attach file", true)
+            } finally {
+                uploading = false
+            }
+        }
+    }
+
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> uploadUris(uris) }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris -> uploadUris(uris) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bmp ->
+        if (bmp == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            uploading = true
+            try {
+                val stream = java.io.ByteArrayOutputStream()
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, stream)
+                val meta = app.api.uploadAttachment(stream.toByteArray(), "photo.jpg", "image/jpeg")
+                attachments = attachments + meta
+            } catch (e: Exception) {
+                app.toast(e.message ?: "Couldn't attach photo", true)
+            } finally {
+                uploading = false
+            }
+        }
     }
 
     val text = value.text
@@ -138,13 +202,17 @@ fun Composer(placeholder: String, busy: Boolean, mentionable: List<Bot>, onSend:
 
     fun send() {
         val t = text.trim()
-        if (t.isEmpty()) return
+        if (t.isEmpty() && attachments.isEmpty()) return
+        if (uploading) return
         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+        val atts = attachments
         setText("")
-        onSend(t)
+        attachments = emptyList()
+        onSend(t, atts.ifEmpty { null })
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp, top = 4.dp)) {
+        if (call?.active == true) LiveCallOverlay(call)
         if (suggestions.isNotEmpty()) Column(
             Modifier.fillMaxWidth().padding(bottom = 6.dp).heightIn(max = 240.dp).clip(RoundedCornerShape(16.dp))
                 .background(if (g.dark) Color(0xFF2A2A2A) else Color.White).border(1.dp, g.line, RoundedCornerShape(16.dp)).verticalScroll(rememberScrollState()).padding(4.dp),
@@ -158,6 +226,26 @@ fun Composer(placeholder: String, busy: Boolean, mentionable: List<Bot>, onSend:
                 }
             }
         }
+        if (attachments.isNotEmpty() || uploading) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+                attachments.forEach { a ->
+                    Box(Modifier.padding(end = 8.dp).size(64.dp).clip(RoundedCornerShape(12.dp)).background(g.surface2).border(1.dp, g.line, RoundedCornerShape(12.dp))) {
+                        Column(Modifier.align(Alignment.Center).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(if (a.kind == "image") "image" else "folder", size = 18.dp, color = g.ink2)
+                            Text(a.name, style = T.tiny, color = g.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Box(
+                            Modifier.align(Alignment.TopEnd).padding(2.dp).size(18.dp).clip(CircleShape).background(g.emphasis)
+                                .tap { attachments = attachments.filter { it.blob != a.blob } },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon("close", size = 10.dp, color = g.onEmphasis) }
+                    }
+                }
+                if (uploading) Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, g.line, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = g.ink2, strokeWidth = 2.dp)
+                }
+            }
+        }
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(g.surface).border(1.dp, g.line, RoundedCornerShape(26.dp)).padding(6.dp),
             verticalAlignment = Alignment.Bottom,
@@ -165,6 +253,18 @@ fun Composer(placeholder: String, busy: Boolean, mentionable: List<Bot>, onSend:
             Box {
                 Box(Modifier.size(36.dp).clip(CircleShape).border(1.dp, g.line, CircleShape).tap { menu = true }, contentAlignment = Alignment.Center) { Icon("plus", size = 18.dp, color = g.ink2) }
                 DropdownMenu(menu, { menu = false }, containerColor = if (g.dark) Color(0xFF2A2A2A) else Color.White) {
+                    DropdownMenuItem({ Text("Choose file", style = T.body) }, {
+                        menu = false
+                        pickFiles.launch(arrayOf("*/*"))
+                    }, leadingIcon = { Icon("folder", color = g.ink2) })
+                    DropdownMenuItem({ Text("Take photo", style = T.body) }, {
+                        menu = false
+                        takePhoto.launch(null)
+                    }, leadingIcon = { Icon("camera", color = g.ink2) })
+                    DropdownMenuItem({ Text("Photo or video", style = T.body) }, {
+                        menu = false
+                        pickMedia.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    }, leadingIcon = { Icon("image", color = g.ink2) })
                     DropdownMenuItem({ Text("Use a skill", style = T.body) }, { menu = false; setText("/") }, leadingIcon = { Icon("spark", color = g.ink2) }, trailingIcon = { Text("/", color = g.ink3) })
                     if (mentionable.isNotEmpty()) DropdownMenuItem({ Text("Mention a bot", style = T.body) }, { menu = false; setText(if (text.isNotEmpty()) text.trimEnd() + " @" else "@") }, leadingIcon = { Icon("users", color = g.ink2) }, trailingIcon = { Text("@", color = g.ink3) })
                     if (mode != Dictation.Mode.None) DropdownMenuItem({ Text("Dictate", style = T.body) }, { menu = false; mic() }, leadingIcon = { Icon("mic", color = g.ink2) })
@@ -189,15 +289,19 @@ fun Composer(placeholder: String, busy: Boolean, mentionable: List<Bot>, onSend:
                 }
                 Spacer(Modifier.width(4.dp))
             }
+            if (call != null) {
+                LiveCallButton(call)
+                Spacer(Modifier.width(4.dp))
+            }
             AnimatedContent(
-                busy && text.isBlank(), label = "send",
+                busy && text.isBlank() && attachments.isEmpty(), label = "send",
                 transitionSpec = { (scaleIn(Motion.pressUp, initialScale = 0.6f) + fadeIn(Motion.fast())) togetherWith (scaleOut(Motion.fast(), targetScale = 0.6f) + fadeOut(Motion.fast())) },
             ) { stop ->
                 if (stop) Box(Modifier.size(36.dp).clip(CircleShape).background(g.emphasis).tap(onClick = onStop), contentAlignment = Alignment.Center) { Icon("stop", size = 16.dp, color = g.onEmphasis) }
                 else {
-                    val can = text.isNotBlank()
-                    Box(Modifier.size(36.dp).clip(CircleShape).background(if (can) g.emphasis else g.surface2).tap(can) { send() }, contentAlignment = Alignment.Center) {
-                        Icon("up", size = 18.dp, color = if (can) g.onEmphasis else g.ink3)
+                    val can = text.isNotBlank() || attachments.isNotEmpty()
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(if (can && !uploading) g.emphasis else g.surface2).tap(can && !uploading) { send() }, contentAlignment = Alignment.Center) {
+                        Icon("up", size = 18.dp, color = if (can && !uploading) g.onEmphasis else g.ink3)
                     }
                 }
             }

@@ -69,6 +69,11 @@ type Job struct {
 	QueueID   string // the durable queue record behind a chat run
 	Root      string // the person's request this run is part of
 	RoutineID string // set when triggered by a routine, for spend forecasting
+	// Images the person attached this turn (vision). Not durable on the
+	// queue: a restart still has the chat row and can re-load blobs later.
+	Images []kritrim.Image
+	// FileNotes are plain-text attachment summaries appended to the prompt.
+	FileNotes string
 
 	round     string // the round this run's asks go into, once it sends one
 	joinRound string // set on the run that gets a round's answers back
@@ -83,6 +88,21 @@ type Job struct {
 	// exchange cards, not into this bot's chat. An ask's answer goes back
 	// to the sender with the rest of its round (see rounds.go).
 	exchange []*store.Message
+}
+
+// ImagesFromBlobs turns stored pictures into kritrim vision inputs.
+func ImagesFromBlobs(blobs []store.Blob) []kritrim.Image {
+	if len(blobs) == 0 {
+		return nil
+	}
+	out := make([]kritrim.Image, 0, len(blobs))
+	for _, b := range blobs {
+		if !strings.HasPrefix(b.Mime, "image/") || len(b.Bytes) == 0 {
+			continue
+		}
+		out = append(out, kritrim.Image{MediaType: b.Mime, Data: b.Bytes})
+	}
+	return out
 }
 
 // user is the person a run is for: a group's creator, or the person whose
@@ -847,7 +867,11 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 			// The cards were answered after the run had already moved on.
 			err = errors.New("that run already moved on")
 		default:
-			res, err = runAgent.Run(ctx, notes+j.Prompt, kritrim.Thread(th), kritrim.User(userID), kritrim.OnEvent(onEvent))
+			opts := []kritrim.Option{kritrim.Thread(th), kritrim.User(userID), kritrim.OnEvent(onEvent)}
+			if len(j.Images) > 0 {
+				opts = append(opts, kritrim.Images(j.Images...))
+			}
+			res, err = runAgent.Run(ctx, notes+j.Prompt+j.FileNotes, opts...)
 			delivered = true
 		}
 	} else {
@@ -867,7 +891,11 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 				rc.allowFetch(u)
 			}
 			_ = r.sessions.Save(bg, &kritrim.Session{ID: th, Messages: history})
-			res, err = runAgent.Run(ctx, notes+prompt, kritrim.Thread(th), kritrim.User(userID), kritrim.OnEvent(onEvent))
+			opts := []kritrim.Option{kritrim.Thread(th), kritrim.User(userID), kritrim.OnEvent(onEvent)}
+			if len(j.Images) > 0 {
+				opts = append(opts, kritrim.Images(j.Images...))
+			}
+			res, err = runAgent.Run(ctx, notes+prompt+j.FileNotes, opts...)
 			delivered = true
 		}
 	}

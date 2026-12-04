@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -688,9 +689,20 @@ fun VoiceTab(back: () -> Unit) {
     Screen("Voice", back) {
         StatusRow("Dictation", v?.transcribe == true || phoneSR,
             if (v?.transcribe == true) "Transcribed by ${v?.transcribeBy}." else if (phoneSR) "Using this phone's speech recognition." else "Not available on this phone.")
-        StatusRow("Read aloud", true, if (v?.speak == true) "Spoken by ${v?.speakBy}." else "Using this phone's voices. Pick one per bot in its settings.")
+        StatusRow("Read aloud", true, if (v?.speak == true) "Spoken by ${v?.speakBy}." else "Using this phone's best neural voices. Pick one per bot in its settings.")
+        val kitten = app.kitten.progress.collectAsState().value
+        StatusRow(
+            "KittenTTS Mini",
+            kitten.status == dev.gbot.app.voice.KittenTts.Status.Ready,
+            when (kitten.status) {
+                dev.gbot.app.voice.KittenTts.Status.Ready -> "On-device model cached. Voices: Bella, Jasper, Luna, Bruno, Rosie, Hugo, Kiki, Leo."
+                dev.gbot.app.voice.KittenTts.Status.Downloading -> "Downloading… ${(kitten.fraction * 100).toInt()}%"
+                dev.gbot.app.voice.KittenTts.Status.Failed -> kitten.error ?: "Download failed"
+                else -> "Downloads on first voice call in local mode (~80–160 MB)."
+            },
+        )
         Panel {
-            Text("To keep speech entirely on your machine, run an OpenAI-compatible speech server (for example faster-whisper or Kokoro) and set GBOT_STT_URL and GBOT_TTS_URL on the gbot server.", style = T.small, color = g.ink2)
+            Text("Local mode uses KittenTTS Mini assets plus the phone's neural voices. On a server, set GBOT_TTS_URL (NeuTTS/Kokoro) for hosted speech, or GBOT_STT_URL for dictation.", style = T.small, color = g.ink2)
         }
     }
 }

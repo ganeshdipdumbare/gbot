@@ -99,7 +99,10 @@ fun BotSettingsScreen(nav: NavHostController, id: String) {
     LaunchedEffect(Unit) {
         app.store.loadModels()
         serverVoice = app.voice.info().speak
-        if (!serverVoice) voices = app.voice.systemVoices().map { it.name }
+        if (!serverVoice) {
+            val system = app.voice.systemVoices().map { it.name }
+            voices = (dev.gbot.app.voice.KittenTts.VOICES + system).distinct()
+        }
     }
     // A stored model that is gone (deleted file, removed provider) shows as
     // the account default, which is what the bot actually uses.

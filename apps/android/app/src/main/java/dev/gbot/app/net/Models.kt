@@ -99,6 +99,7 @@ data class Routine(
 @Serializable data class Skill(val id: String = "", val name: String = "", val description: String = "", val body: String = "")
 @Serializable data class VaultSecret(val id: String = "", val name: String = "", val origins: List<String> = emptyList(), val updatedAt: String = "")
 @Serializable data class VoiceInfo(val transcribe: Boolean = false, val speak: Boolean = false, val transcribeBy: String? = null, val speakBy: String? = null)
+@Serializable data class AttachmentMeta(val blob: String = "", val mime: String = "", val name: String = "", val size: Int = 0, val kind: String = "")
 @Serializable data class Setup(val fresh: Boolean = false, val signup: Boolean = false)
 
 // Response wrappers.

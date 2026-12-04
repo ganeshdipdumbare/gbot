@@ -3,6 +3,7 @@ package dev.gbot.app.local
 import android.content.Context
 import dev.gbot.app.live.Events
 import dev.gbot.app.net.Api
+import dev.gbot.app.net.AttachmentMeta
 import dev.gbot.app.net.SlackInstall
 import dev.gbot.app.net.SlackLink
 import dev.gbot.app.net.SlackResp
@@ -59,6 +60,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.File
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.util.UUID
@@ -241,18 +243,104 @@ class LocalApi(
     override suspend fun messages(id: String, before: String?): MessagesResp =
         withContext(Dispatchers.IO) { MessagesResp(db.messages(id, before)) }
 
-    override suspend fun send(id: String, text: String): Message = withContext(Dispatchers.IO) {
+    override suspend fun send(id: String, text: String, attachments: List<String>?): Message = withContext(Dispatchers.IO) {
         val bot = db.bot(id) ?: throw IllegalStateException("That bot is gone")
+        val meta = resolveLocalAttachments(attachments)
+        val content = text.ifBlank { localPlaceholder(meta) }
+        val data = if (meta.isEmpty()) null else buildJsonObject {
+            put("attachments", kotlinx.serialization.json.JsonArray(meta.map {
+                buildJsonObject {
+                    put("blob", it.blob); put("mime", it.mime); put("name", it.name)
+                    put("size", it.size); put("kind", it.kind)
+                }
+            }))
+        }
         val m = Message(
             id = "m_" + UUID.randomUUID().toString().take(8), botId = id, role = "user",
-            content = text, createdAt = Instant.now().toString(),
+            content = content, createdAt = Instant.now().toString(), data = data,
         )
         db.putMessage(m)
-        brain.launch(bot, text)
+        brain.launch(bot, (text.ifBlank { content }) + localFileNotes(meta))
         m
     }
 
+    override suspend fun uploadAttachment(bytes: ByteArray, filename: String, mime: String): AttachmentMeta = withContext(Dispatchers.IO) {
+        if (bytes.isEmpty()) throw IllegalArgumentException("empty file")
+        if (bytes.size > 8 shl 20) throw IllegalArgumentException("file too large")
+        val id = "loc_" + UUID.randomUUID().toString().replace("-", "").take(16)
+        val dir = File(ctx.filesDir, "attachments").apply { mkdirs() }
+        File(dir, id).writeBytes(bytes)
+        val kind = when {
+            mime.startsWith("image/") -> "image"
+            mime.startsWith("video/") -> "video"
+            else -> "file"
+        }
+        AttachmentMeta(blob = id, mime = mime, name = filename.ifBlank { "file" }, size = bytes.size, kind = kind)
+    }
+
     override suspend fun stop(id: String) = brain.cancel(id)
+
+    private fun resolveLocalAttachments(ids: List<String>?): List<AttachmentMeta> {
+        if (ids.isNullOrEmpty()) return emptyList()
+        if (ids.size > 4) throw IllegalArgumentException("at most 4 attachments")
+        val dir = File(ctx.filesDir, "attachments")
+        return ids.distinct().map { id ->
+            val f = File(dir, id)
+            if (!f.isFile) throw IllegalArgumentException("attachment not found")
+            val mime = when {
+                id.isNotEmpty() -> guessMime(f)
+                else -> "application/octet-stream"
+            }
+            AttachmentMeta(
+                blob = id, mime = mime, name = "file", size = f.length().toInt(),
+                kind = when {
+                    mime.startsWith("image/") -> "image"
+                    mime.startsWith("video/") -> "video"
+                    else -> "file"
+                },
+            )
+        }
+    }
+
+    private fun guessMime(f: File): String {
+        val head = f.inputStream().use { it.readNBytes(16) }
+        return when {
+            head.size >= 3 && head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() -> "image/jpeg"
+            head.size >= 8 && head[0] == 0x89.toByte() && head[1] == 0x50.toByte() -> "image/png"
+            head.size >= 4 && head[0] == 'R'.code.toByte() && head[1] == 'I'.code.toByte() -> "image/webp"
+            head.size >= 4 && head[0] == '%'.code.toByte() && head[1] == 'P'.code.toByte() -> "application/pdf"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun localPlaceholder(meta: List<AttachmentMeta>): String = when {
+        meta.all { it.kind == "image" } && meta.size == 1 -> "Shared a photo"
+        meta.all { it.kind == "image" } -> "Shared photos"
+        meta.all { it.kind == "video" } && meta.size == 1 -> "Shared a video"
+        meta.all { it.kind == "file" } && meta.size == 1 -> "Shared a file"
+        else -> "Shared attachments"
+    }
+
+    private fun localFileNotes(meta: List<AttachmentMeta>): String {
+        if (meta.isEmpty()) return ""
+        val b = StringBuilder()
+        val dir = File(ctx.filesDir, "attachments")
+        for (m in meta) {
+            when (m.kind) {
+                "image" -> b.append("\n[The person attached a photo (${m.mime}).]")
+                "video" -> b.append("\n[The person attached a video (${m.mime}). You cannot watch the video.]")
+                else -> {
+                    val f = File(dir, m.blob)
+                    if (m.mime.startsWith("text/") || m.mime == "application/json") {
+                        val text = runCatching { f.readText().take(8000) }.getOrNull()
+                        if (text != null) b.append("\n[Attached file contents (${m.mime}):\n$text\n]")
+                        else b.append("\n[The person attached a file (${m.mime}).]")
+                    } else b.append("\n[The person attached a file (${m.mime}).]")
+                }
+            }
+        }
+        return b.toString()
+    }
 
     override suspend fun queue(id: String): QueueResp = QueueResp(brain.queueFor(id))
 
@@ -430,16 +518,27 @@ class LocalApi(
     override suspend fun groupMessages(id: String, before: String?): MessagesResp =
         withContext(Dispatchers.IO) { MessagesResp(db.messages("g:$id", before)) }
 
-    override suspend fun sendGroup(id: String, text: String): Message = withContext(Dispatchers.IO) {
+    override suspend fun sendGroup(id: String, text: String, attachments: List<String>?): Message = withContext(Dispatchers.IO) {
         val g = db.group(id) ?: throw IllegalStateException("That group is gone")
+        val meta = resolveLocalAttachments(attachments)
+        val content = text.ifBlank { localPlaceholder(meta) }
+        val data = if (meta.isEmpty()) null else buildJsonObject {
+            put("attachments", JsonArray(meta.map {
+                buildJsonObject {
+                    put("blob", it.blob); put("mime", it.mime); put("name", it.name)
+                    put("size", it.size); put("kind", it.kind)
+                }
+            }))
+        }
         val m = Message(
             id = "m_" + UUID.randomUUID().toString().take(8), groupId = id, role = "user",
-            content = text, createdAt = Instant.now().toString(),
+            content = content, createdAt = Instant.now().toString(), data = data,
         )
         db.putMessage(m)
+        val prompt = (text.ifBlank { content }) + localFileNotes(meta)
         val members = g.botIds.mapNotNull { db.bot(it) }
-        val targets = members.filter { Mentions.matches(text, it.name) }.ifEmpty { members.take(1) }
-        targets.forEach { brain.launchGroup(g, it, text, 0) }
+        val targets = members.filter { Mentions.matches(prompt, it.name) }.ifEmpty { members.take(1) }
+        targets.forEach { brain.launchGroup(g, it, prompt, 0) }
         m
     }
 

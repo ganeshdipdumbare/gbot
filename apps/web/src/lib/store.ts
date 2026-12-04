@@ -195,15 +195,24 @@ export function retry(k: ChatKey, m: Message) {
   return sendMessage(k, m.content);
 }
 
-export async function sendMessage(k: ChatKey, text: string) {
+export type PendingAttachment = { blob: string; mime: string; name: string; size: number; kind: string; previewUrl?: string };
+
+export async function sendMessage(k: ChatKey, text: string, attachments?: PendingAttachment[]) {
   askToNotify();
   const group = isGroupKey(k) ? k.slice(2) : undefined;
-  const tmp: Message = { id: "tmp-" + Math.random().toString(36).slice(2), botId: group ? undefined : k, groupId: group, role: "user", content: text, createdAt: new Date().toISOString(), pending: true };
+  const ids = attachments?.map((a) => a.blob);
+  const data = attachments?.length
+    ? { attachments: attachments.map(({ blob, mime, name, size, kind }) => ({ blob, mime, name, size, kind })) }
+    : undefined;
+  const tmp: Message = {
+    id: "tmp-" + Math.random().toString(36).slice(2), botId: group ? undefined : k, groupId: group, role: "user",
+    content: text || (attachments?.length ? "Shared attachments" : ""), createdAt: new Date().toISOString(), pending: true, data,
+  };
   set((s) => ({ messages: { ...s.messages, [k]: [...(s.messages[k] ?? []), tmp] } }));
   if (!group) set((s) => ({ presence: { ...s.presence, [k]: { ...s.presence[k], state: "thinking" } } }));
   touchLast(tmp);
   try {
-    const real = group ? await api.sendGroup(group, text) : await api.send(k, text);
+    const real = group ? await api.sendGroup(group, text, ids) : await api.send(k, text, ids);
     set((s) => {
       const list = s.messages[k] ?? [];
       const has = list.some((m) => m.id === real.id);

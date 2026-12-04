@@ -81,6 +81,7 @@ func (s *Server) routesV2(mux *http.ServeMux) {
 	mux.Handle("GET /api/voice", s.authed(s.voiceConfig))
 	mux.Handle("POST /api/voice/transcribe", s.authed(s.transcribe))
 	mux.Handle("POST /api/voice/speak", s.authed(s.speak))
+	mux.Handle("POST /api/attachments", s.authed(s.uploadAttachment))
 
 	s.routesNod(mux)
 }
@@ -925,29 +926,47 @@ func (s *Server) sendGroupMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text string `json:"text"`
+		Text        string   `json:"text"`
+		Attachments []string `json:"attachments"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
 	body.Text = strings.TrimSpace(body.Text)
-	if body.Text == "" || len(body.Text) > 32000 {
+	meta, imgs, notes, errMsg := s.resolveAttachments(r, body.Attachments)
+	if errMsg != "" {
+		writeErr(w, 400, errMsg)
+		return
+	}
+	if body.Text == "" && len(meta) == 0 {
 		writeErr(w, 400, "message must be 1 to 32000 characters")
 		return
 	}
-	m := &store.Message{GroupID: g.ID, Role: "user", Content: body.Text}
+	if len(body.Text) > 32000 {
+		writeErr(w, 400, "message must be 1 to 32000 characters")
+		return
+	}
+	content := placeholderContent(body.Text, meta)
+	m := &store.Message{GroupID: g.ID, Role: "user", Content: content}
+	if len(meta) > 0 {
+		m.Data = map[string]any{"attachments": attachmentsToData(meta)}
+	}
 	if err := s.Store.AddMessage(r.Context(), m, &u.ID); err != nil {
 		writeErr(w, 500, "could not send")
 		return
 	}
 	s.Hub.Publish(u.SpaceID, []string{u.ID}, runs.Event{Type: "message", GroupID: g.ID, Data: m})
+	mentionText := body.Text
+	if mentionText == "" {
+		mentionText = content
+	}
 	var bots []*store.Bot
 	for _, id := range g.BotIDs {
 		b, err := s.Store.GetBotFor(r.Context(), u.SpaceID, u.ID, id)
 		if err != nil {
 			continue
 		}
-		if runs.Mentions(body.Text, b.Name) {
+		if runs.Mentions(mentionText, b.Name) {
 			bots = append(bots, b)
 		}
 	}
@@ -956,8 +975,9 @@ func (s *Server) sendGroupMessage(w http.ResponseWriter, r *http.Request) {
 			bots = append(bots, b)
 		}
 	}
+	images := runs.ImagesFromBlobs(imgs)
 	for _, b := range bots {
-		s.Runtime.Enqueue(runs.Job{Bot: b, Group: g, Trigger: "chat"})
+		s.Runtime.Enqueue(runs.Job{Bot: b, Group: g, Trigger: "chat", Images: images, FileNotes: notes})
 	}
 	writeJSON(w, 201, m)
 }

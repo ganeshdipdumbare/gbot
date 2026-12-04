@@ -193,7 +193,9 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
                 busy = busy,
                 prefill = prefill,
                 mentionable = if (group != null) members else s.bots.filter { it.id != bot?.id },
-                onSend = { t -> app.voice.stop(); scope.launch { app.store.sendMessage(key, t) } },
+                chatKey = key,
+                botVoice = bot?.voice,
+                onSend = { t, atts -> app.voice.stop(); scope.launch { app.store.sendMessage(key, t, atts) } },
                 onStop = { scope.attempt(fail = "Couldn't stop") { if (bot != null) app.api.stop(bot.id) else app.api.stopGroup(group!!.id) } },
             )
         }

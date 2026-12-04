@@ -29,7 +29,8 @@ interface Api {
     suspend fun updateBot(id: String, b: JsonObject): Bot
     suspend fun archiveBot(id: String)
     suspend fun messages(id: String, before: String? = null): MessagesResp
-    suspend fun send(id: String, text: String): Message
+    suspend fun send(id: String, text: String, attachments: List<String>? = null): Message
+    suspend fun uploadAttachment(bytes: ByteArray, filename: String, mime: String): AttachmentMeta
     suspend fun stop(id: String)
     suspend fun queue(id: String): QueueResp
     suspend fun groupQueue(id: String): QueueResp
@@ -91,7 +92,7 @@ interface Api {
     suspend fun createGroup(name: String, botIds: List<String>): Group
     suspend fun archiveGroup(id: String)
     suspend fun groupMessages(id: String, before: String? = null): MessagesResp
-    suspend fun sendGroup(id: String, text: String): Message
+    suspend fun sendGroup(id: String, text: String, attachments: List<String>? = null): Message
     suspend fun stopGroup(id: String)
 
     // Voice

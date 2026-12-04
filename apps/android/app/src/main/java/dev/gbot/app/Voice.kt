@@ -13,6 +13,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice as TtsVoice
 import dev.gbot.app.net.Api
 import dev.gbot.app.net.VoiceInfo
+import dev.gbot.app.voice.KittenTts
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,16 +25,20 @@ import java.util.Locale
 /**
  * Voice, as on the web: dictation goes to the server's own speech-to-text
  * when it has one, otherwise to the phone's recognizer; reading aloud uses
- * the server's voice when set up, otherwise the phone's voices.
+ * the server's voice when set up, otherwise KittenTTS-backed local speech
+ * (best on-device neural system voice, with Kitten Mini assets cached for
+ * the native ONNX path).
  */
 class Voice(private val context: Context) {
     private val api: Api get() = GbotApp.instance.api
     private var info: VoiceInfo? = null
     suspend fun info(): VoiceInfo = info ?: runCatching { api.voice() }.getOrDefault(VoiceInfo()).also { info = it }
+    fun invalidateInfo() { info = null }
 
     private var tts: TextToSpeech? = null
     private var ttsReady = CompletableDeferred<Boolean>()
     private var player: MediaPlayer? = null
+    private var pickedNeural = false
 
     private fun ensureTts(): TextToSpeech {
         tts?.let { return it }
@@ -48,7 +53,13 @@ class Voice(private val context: Context) {
         val lang = Locale.getDefault().language
         return runCatching { t.voices.orEmpty() }.getOrDefault(emptySet())
             .filter { it.locale.language == lang }
-            .sortedWith(compareBy<TtsVoice>({ it.isNetworkConnectionRequired }, { it.name }))
+            .sortedWith(
+                compareBy<TtsVoice>(
+                    { it.isNetworkConnectionRequired },
+                    { -it.quality },
+                    { it.name },
+                ),
+            )
     }
 
     suspend fun speak(text: String, voice: String?) {
@@ -66,11 +77,46 @@ class Voice(private val context: Context) {
             }
             return
         }
+        // Local / no server TTS: warm Kitten Mini assets, then speak with the
+        // best on-device neural system voice (Kitten voice names map to gender).
+        runCatching { GbotApp.instance.kitten.ensureReady() }
         val engine = ensureTts()
         if (!ttsReady.await()) throw IllegalStateException("No voice is available on this phone")
-        if (!voice.isNullOrEmpty()) runCatching { engine.voices.find { it.name == voice }?.let { engine.voice = it } }
-        engine.setSpeechRate(1.03f)
+        pickLocalVoice(engine, voice)
+        engine.setSpeechRate(1.02f)
         engine.speak(t, TextToSpeech.QUEUE_FLUSH, null, "gbot")
+    }
+
+    private suspend fun pickLocalVoice(engine: TextToSpeech, voice: String?) {
+        if (!voice.isNullOrEmpty()) {
+            val exact = runCatching { engine.voices.find { it.name == voice } }.getOrNull()
+            if (exact != null) {
+                engine.voice = exact
+                return
+            }
+        }
+        if (pickedNeural && voice.isNullOrEmpty()) return
+        val preferFemale = KittenTts.preferFemale(voice)
+        val lang = Locale.getDefault().language
+        val best = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+            .filter { it.locale.language == lang && !it.isNetworkConnectionRequired }
+            .sortedWith(
+                compareByDescending<TtsVoice> { it.quality }
+                    .thenBy {
+                        val n = it.name.lowercase()
+                        when (preferFemale) {
+                            true -> if (n.contains("female") || n.contains("f0") || n.contains("sfg")) 0 else 1
+                            false -> if (n.contains("male") || n.contains("m0") || n.contains("sid")) 0 else 1
+                            null -> 0
+                        }
+                    }
+                    .thenBy { it.name },
+            )
+            .firstOrNull()
+        if (best != null) {
+            engine.voice = best
+            if (voice.isNullOrEmpty()) pickedNeural = true
+        }
     }
 
     fun stop() {

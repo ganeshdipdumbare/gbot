@@ -16,6 +16,7 @@ import dev.gbot.app.net.Api
 import dev.gbot.app.net.Http
 import dev.gbot.app.net.RemoteApi
 import dev.gbot.app.net.User
+import dev.gbot.app.voice.KittenTts
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -38,6 +39,7 @@ class GbotApp : Application() {
     lateinit var events: Events; private set
     lateinit var live: Live; private set
     lateinit var voice: Voice; private set
+    lateinit var kitten: KittenTts; private set
 
     private var localApi: LocalApi? = null
     private var backgroundUnload: Job? = null
@@ -88,6 +90,7 @@ class GbotApp : Application() {
         events = Events(store, alerts)
         live = Live(http, store, scope, alerts, events)
         voice = Voice(this)
+        kitten = KittenTts(this)
 
         if (mode == Mode.Local) useLocal(load = false)
 
