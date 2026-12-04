@@ -89,6 +89,7 @@ const plain = (md: string) =>
   md.replace(/```[\s\S]*?```/g, " (code) ").replace(/`([^`]+)`/g, "$1").replace(/[*_#>|]/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
 
 let audio: HTMLAudioElement | null = null;
+let settleSpeak: (() => void) | null = null;
 
 export async function speak(text: string, voice?: string) {
   stopSpeaking();
@@ -99,11 +100,17 @@ export async function speak(text: string, voice?: string) {
     const blob = await api.speak(t, voice);
     const url = URL.createObjectURL(blob);
     audio = new Audio(url);
-    await new Promise<void>((resolve, reject) => {
-      if (!audio) return resolve();
-      audio.onended = () => { URL.revokeObjectURL(url); resolve(); };
-      audio.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Couldn't play reply")); };
-      audio.play().catch(reject);
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        if (settleSpeak === done) settleSpeak = null;
+        URL.revokeObjectURL(url);
+        resolve();
+      };
+      settleSpeak = done;
+      if (!audio) return done();
+      audio.onended = done;
+      audio.onerror = done;
+      audio.play().catch(done);
     });
     return;
   }
@@ -112,8 +119,13 @@ export async function speak(text: string, voice?: string) {
   if (match) u.voice = match;
   u.rate = 1.03;
   await new Promise<void>((resolve) => {
-    u.onend = () => resolve();
-    u.onerror = () => resolve();
+    const done = () => {
+      if (settleSpeak === done) settleSpeak = null;
+      resolve();
+    };
+    settleSpeak = done;
+    u.onend = done;
+    u.onerror = done;
     speechSynthesis.speak(u);
   });
 }
@@ -122,6 +134,9 @@ export function stopSpeaking() {
   audio?.pause();
   audio = null;
   if ("speechSynthesis" in window) speechSynthesis.cancel();
+  const done = settleSpeak;
+  settleSpeak = null;
+  done?.();
 }
 
 /** The operating system's voices, local ones first. */

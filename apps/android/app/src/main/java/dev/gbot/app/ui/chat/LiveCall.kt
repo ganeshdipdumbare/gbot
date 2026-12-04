@@ -90,6 +90,7 @@ class LiveCallController(
         }
         restart = true
         active = true
+        activeChat = chatKey
         error = ""
         // Warm KittenTTS Mini in the background on first call (local mode).
         if (app.mode == Mode.Local) {
@@ -109,9 +110,15 @@ class LiveCallController(
         speakJob?.cancel()
         app.voice.stop()
         active = false
+        if (activeChat == chatKey) activeChat = null
         phase = CallPhase.Idle
         level = 0f
         downloadNote = ""
+    }
+
+    companion object {
+        /** Chat currently in a live call, so Chat read-aloud does not double-speak. */
+        @Volatile var activeChat: ChatKey? = null
     }
 
     private fun listen() {

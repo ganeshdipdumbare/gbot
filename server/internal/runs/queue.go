@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ganeshdipdumbare/kritrim"
 
@@ -346,64 +347,77 @@ func (r *Runtime) reloadJobAttachments(ctx context.Context, j *Job) {
 	if err != nil || len(msgs) == 0 {
 		return
 	}
+	// Only reload when we can match this job's prompt to a user message.
+	// Empty-prompt group jobs don't carry enough identity to safely guess.
+	if strings.TrimSpace(j.Prompt) == "" {
+		return
+	}
 	var pick *store.Message
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
 		if m.Role != "user" || m.Data == nil || m.Data["attachments"] == nil {
 			continue
 		}
-		if j.Prompt == "" || m.Content == j.Prompt || strings.HasPrefix(j.Prompt, m.Content) || m.Content == "" {
+		if m.Content == j.Prompt || j.Prompt == m.Content {
 			pick = m
 			break
-		}
-		if pick == nil {
-			pick = m // newest with attachments as fallback
 		}
 	}
 	if pick == nil {
 		return
 	}
-	{
-		m := pick
-		raw := m.Data["attachments"]
-		ids := attachmentIDs(raw)
-		if len(ids) == 0 {
-			return
-		}
-		var blobs []store.Blob
-		var notes strings.Builder
-		for _, id := range ids {
-			b, err := r.store.Blob(ctx, id)
-			if err != nil {
-				continue
-			}
-			kind := "file"
-			if strings.HasPrefix(b.Mime, "image/") {
-				kind = "image"
-			} else if strings.HasPrefix(b.Mime, "video/") {
-				kind = "video"
-			}
-			switch kind {
-			case "image":
-				blobs = append(blobs, *b)
-			case "video":
-				notes.WriteString("\n[The person attached a video (" + b.Mime + ").]")
-			default:
-				if strings.HasPrefix(b.Mime, "text/") || b.Mime == "application/json" {
-					text := string(b.Bytes)
-					if len(text) > 8000 {
-						text = text[:8000] + "…"
-					}
-					notes.WriteString("\n[Attached file contents (" + b.Mime + "):\n" + text + "\n]")
-				} else {
-					notes.WriteString("\n[The person attached a file (" + b.Mime + ").]")
-				}
-			}
-		}
-		j.Images = ImagesFromBlobs(blobs)
-		j.FileNotes = notes.String()
+	raw := pick.Data["attachments"]
+	ids := attachmentIDs(raw)
+	if len(ids) == 0 {
 		return
 	}
+	var blobs []store.Blob
+	var notes strings.Builder
+	for _, id := range ids {
+		b, err := r.store.Blob(ctx, id)
+		if err != nil {
+			continue
+		}
+		kind := "file"
+		if strings.HasPrefix(b.Mime, "image/") {
+			kind = "image"
+		} else if strings.HasPrefix(b.Mime, "video/") {
+			kind = "video"
+		}
+		switch kind {
+		case "image":
+			blobs = append(blobs, *b)
+		case "video":
+			notes.WriteString("\n[The person attached a video (" + b.Mime + ").]")
+		default:
+			if strings.HasPrefix(b.Mime, "text/") || b.Mime == "application/json" {
+				text := string(b.Bytes)
+				if !utf8.ValidString(text) {
+					notes.WriteString("\n[The person attached a file (" + b.Mime + ") that isn't plain text.]")
+					break
+				}
+				if len(text) > 8000 {
+					text = truncateRunesUTF8(text, 8000) + "…"
+				}
+				notes.WriteString("\n[Attached file contents (" + b.Mime + "):\n" + text + "\n]")
+			} else {
+				notes.WriteString("\n[The person attached a file (" + b.Mime + ").]")
+			}
+		}
+	}
+	j.Images = ImagesFromBlobs(blobs)
+	j.FileNotes = notes.String()
+}
+
+func truncateRunesUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 func attachmentIDs(raw any) []string {

@@ -196,7 +196,7 @@ export function retry(k: ChatKey, m: Message) {
     ? (m.data!.attachments as PendingAttachment[]).map(({ blob, mime, name, size, kind }) => ({ blob, mime, name, size, kind }))
     : undefined;
   // Attachment-only sends used a placeholder as content; retry with empty text + attachments.
-  const text = atts?.length && /Shared (a )?(photo|photos|video|videos|file|files|attachments)/i.test(m.content) ? "" : m.content;
+  const text = atts?.length && /^(Shared (a )?(photo|photos|video|videos|file|files|attachments))$/i.test(m.content.trim()) ? "" : m.content;
   return sendMessage(k, text, atts);
 }
 

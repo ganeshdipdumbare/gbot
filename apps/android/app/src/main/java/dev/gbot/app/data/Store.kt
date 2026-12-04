@@ -219,7 +219,7 @@ class Store(private var api: Api, context: Context) {
                 kind = o["kind"]?.let { (it as? JsonPrimitive)?.content }.orEmpty(),
             ).takeIf { it.blob.isNotEmpty() }
         }
-        val text = if (!atts.isNullOrEmpty() && m.content.matches(Regex("Shared (a )?(photo|photos|video|videos|file|files|attachments)", RegexOption.IGNORE_CASE))) ""
+        val text = if (!atts.isNullOrEmpty() && m.content.trim().matches(Regex("^Shared (a )?(photo|photos|video|videos|file|files|attachments)$", RegexOption.IGNORE_CASE))) ""
         else m.content
         sendMessage(k, text, atts)
     }

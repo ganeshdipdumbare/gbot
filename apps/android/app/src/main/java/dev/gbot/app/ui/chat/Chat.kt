@@ -126,6 +126,8 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
             if (k != key || !app.store.foreground) return@collect
             val b = app.store.now.bots.find { it.id == d.s("botId") }
             val content = d.s("content").orEmpty()
+            // LiveCall already speaks replies for an active call on this chat.
+            if (LiveCallController.activeChat == key) return@collect
             if (b?.readAloud == true && content.isNotBlank()) runCatching { app.voice.speak(content, b.voice) }
         }
     }

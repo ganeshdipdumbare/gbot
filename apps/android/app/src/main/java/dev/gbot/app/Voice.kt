@@ -42,6 +42,7 @@ class Voice(private val context: Context) {
     private var ttsReady = CompletableDeferred<Boolean>()
     private var player: MediaPlayer? = null
     private var speakDone: CompletableDeferred<Unit>? = null
+    private var mediaDone: ((Unit) -> Unit)? = null
     private var lastVoiceKey: String? = null
 
     private fun ensureTts(): TextToSpeech {
@@ -84,17 +85,22 @@ class Voice(private val context: Context) {
             val bytes = api.speak(t, voice?.takeIf { it.isNotEmpty() })
             val f = withContext(Dispatchers.IO) { File.createTempFile("speak", ".audio", context.cacheDir).apply { writeBytes(bytes); deleteOnExit() } }
             suspendCancellableCoroutine { cont ->
+                fun finish() {
+                    mediaDone = null
+                    if (cont.isActive) cont.resume(Unit)
+                }
+                mediaDone = { finish() }
                 val mp = MediaPlayer().apply {
                     setDataSource(f.absolutePath)
                     setOnCompletionListener {
                         it.release(); f.delete()
                         if (player === it) player = null
-                        if (cont.isActive) cont.resume(Unit)
+                        finish()
                     }
                     setOnErrorListener { _, _, _ ->
                         release(); f.delete()
                         if (player === this) player = null
-                        if (cont.isActive) cont.resume(Unit)
+                        finish()
                         true
                     }
                     prepare()
@@ -162,6 +168,8 @@ class Voice(private val context: Context) {
         tts?.stop()
         speakDone?.complete(Unit)
         speakDone = null
+        mediaDone?.invoke(Unit)
+        mediaDone = null
     }
 
     companion object {
