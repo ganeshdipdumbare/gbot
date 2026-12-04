@@ -977,12 +977,12 @@ func (s *Server) sendGroupMessage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	images := runs.ImagesFromBlobs(imgs)
-	prompt := body.Text
-	if prompt == "" {
-		prompt = content
+	var attachIDs []string
+	for _, m := range meta {
+		attachIDs = append(attachIDs, m.Blob)
 	}
 	for _, b := range bots {
-		s.Runtime.Enqueue(runs.Job{Bot: b, Group: g, Prompt: prompt, Trigger: "chat", Images: images, FileNotes: notes})
+		s.Runtime.Enqueue(runs.Job{Bot: b, Group: g, Trigger: "chat", Images: images, FileNotes: notes, AttachIDs: attachIDs})
 	}
 	writeJSON(w, 201, m)
 }

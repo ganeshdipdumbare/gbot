@@ -69,11 +69,13 @@ type Job struct {
 	QueueID   string // the durable queue record behind a chat run
 	Root      string // the person's request this run is part of
 	RoutineID string // set when triggered by a routine, for spend forecasting
-	// Images the person attached this turn (vision). Not durable on the
-	// queue: a restart still has the chat row and can re-load blobs later.
+	// Images the person attached this turn (vision).
 	Images []kritrim.Image
 	// FileNotes are plain-text attachment summaries appended to the prompt.
 	FileNotes string
+	// AttachIDs are blob ids for Images/FileNotes, persisted on the queue
+	// row so a restart can reload them without guessing from the transcript.
+	AttachIDs []string
 
 	round     string // the round this run's asks go into, once it sends one
 	joinRound string // set on the run that gets a round's answers back

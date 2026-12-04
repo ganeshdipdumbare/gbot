@@ -316,7 +316,11 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if prompt == "" {
 		prompt = content
 	}
-	s.Runtime.Enqueue(runs.Job{Bot: b, For: u.ID, Prompt: prompt, Trigger: "chat", Images: runs.ImagesFromBlobs(imgs), FileNotes: notes})
+	var attachIDs []string
+	for _, m := range meta {
+		attachIDs = append(attachIDs, m.Blob)
+	}
+	s.Runtime.Enqueue(runs.Job{Bot: b, For: u.ID, Prompt: prompt, Trigger: "chat", Images: runs.ImagesFromBlobs(imgs), FileNotes: notes, AttachIDs: attachIDs})
 	writeJSON(w, 201, m)
 }
 

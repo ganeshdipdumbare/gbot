@@ -90,14 +90,18 @@ const plain = (md: string) =>
 
 let audio: HTMLAudioElement | null = null;
 let settleSpeak: (() => void) | null = null;
+let speakGen = 0;
 
 export async function speak(text: string, voice?: string) {
   stopSpeaking();
+  const gen = ++speakGen;
   const t = plain(text).slice(0, 4000);
   if (!t) return;
   const v = await voiceInfo();
+  if (gen !== speakGen) return;
   if (v.speak) {
     const blob = await api.speak(t, voice);
+    if (gen !== speakGen) return;
     const url = URL.createObjectURL(blob);
     audio = new Audio(url);
     await new Promise<void>((resolve) => {
@@ -107,13 +111,14 @@ export async function speak(text: string, voice?: string) {
         resolve();
       };
       settleSpeak = done;
-      if (!audio) return done();
+      if (gen !== speakGen || !audio) return done();
       audio.onended = done;
       audio.onerror = done;
       audio.play().catch(done);
     });
     return;
   }
+  if (gen !== speakGen) return;
   const u = new SpeechSynthesisUtterance(t);
   const match = speechSynthesis.getVoices().find((x) => x.name === voice);
   if (match) u.voice = match;
@@ -124,6 +129,7 @@ export async function speak(text: string, voice?: string) {
       resolve();
     };
     settleSpeak = done;
+    if (gen !== speakGen) return done();
     u.onend = done;
     u.onerror = done;
     speechSynthesis.speak(u);
@@ -131,6 +137,7 @@ export async function speak(text: string, voice?: string) {
 }
 
 export function stopSpeaking() {
+  speakGen++;
   audio?.pause();
   audio = null;
   if ("speechSynthesis" in window) speechSynthesis.cancel();
@@ -143,8 +150,7 @@ export function stopSpeaking() {
 export function useSystemVoices() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   useEffect(() => {
-    if (!("speechSynthesis" in window)) return;
-    const load = () => setVoices(speechSynthesis.getVoices().filter((v) => v.lang.startsWith(navigator.language.slice(0, 2))).sort((a, b) => Number(b.localService) - Number(a.localService)));
+    const load = () => setVoices([...speechSynthesis.getVoices()].sort((a, b) => Number(b.localService) - Number(a.localService) || a.name.localeCompare(b.name)));
     load();
     speechSynthesis.addEventListener("voiceschanged", load);
     return () => speechSynthesis.removeEventListener("voiceschanged", load);

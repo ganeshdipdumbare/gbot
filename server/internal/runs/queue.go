@@ -46,10 +46,22 @@ func (r *Runtime) enqueue(j Job, recovered bool) {
 		if j.Group != nil {
 			groupID, chatUser = j.Group.ID, ""
 		}
+		dec := decisionMap(j.Decisions)
+		if len(j.AttachIDs) > 0 || j.FileNotes != "" {
+			if dec == nil {
+				dec = map[string]any{}
+			}
+			if len(j.AttachIDs) > 0 {
+				dec["_attachments"] = j.AttachIDs
+			}
+			if j.FileNotes != "" {
+				dec["_filenotes"] = j.FileNotes
+			}
+		}
 		q := &store.QueueItem{
 			SpaceID: j.Bot.SpaceID, BotID: j.Bot.ID, GroupID: groupID, ChatUser: chatUser,
 			Prompt: j.Prompt, Trigger: j.Trigger, Untrusted: j.Untrusted, Depth: j.Depth,
-			Thread: j.Thread, Decisions: decisionMap(j.Decisions),
+			Thread: j.Thread, Decisions: dec,
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := r.store.Enqueue(ctx, q); err != nil {
@@ -321,59 +333,40 @@ func (r *Runtime) jobFromQueue(ctx context.Context, q *store.QueueItem) (*Job, e
 		j.Group, j.For = g, g.UserID
 	}
 	if len(q.Decisions) > 0 {
-		raw, _ := json.Marshal(q.Decisions)
-		var d map[string]kritrim.Decision
-		if json.Unmarshal(raw, &d) == nil {
-			j.Decisions = d
+		if notes, ok := q.Decisions["_filenotes"].(string); ok {
+			j.FileNotes = notes
+		}
+		if raw, ok := q.Decisions["_attachments"]; ok {
+			j.AttachIDs = stringIDs(raw)
+		}
+		clean := map[string]any{}
+		for k, v := range q.Decisions {
+			if strings.HasPrefix(k, "_") {
+				continue
+			}
+			clean[k] = v
+		}
+		if len(clean) > 0 {
+			raw, _ := json.Marshal(clean)
+			var d map[string]kritrim.Decision
+			if json.Unmarshal(raw, &d) == nil {
+				j.Decisions = d
+			}
 		}
 	}
 	r.reloadJobAttachments(ctx, j)
 	return j, nil
 }
 
-// reloadJobAttachments rebuilds Images/FileNotes from the chat row after a
-// restart, when the in-memory Job was lost.
+// reloadJobAttachments rebuilds Images (and FileNotes if missing) from
+// durable AttachIDs after a restart.
 func (r *Runtime) reloadJobAttachments(ctx context.Context, j *Job) {
-	if j == nil || j.Bot == nil || (len(j.Images) > 0 || j.FileNotes != "") {
-		return
-	}
-	var msgs []*store.Message
-	var err error
-	if j.Group != nil {
-		msgs, err = r.store.ListGroupMessages(ctx, j.Group.ID, nil, 12)
-	} else if j.For != "" {
-		msgs, err = r.store.ListMessages(ctx, j.Bot.ID, j.For, nil, 12)
-	}
-	if err != nil || len(msgs) == 0 {
-		return
-	}
-	// Only reload when we can match this job's prompt to a user message.
-	// Empty-prompt group jobs don't carry enough identity to safely guess.
-	if strings.TrimSpace(j.Prompt) == "" {
-		return
-	}
-	var pick *store.Message
-	for i := len(msgs) - 1; i >= 0; i-- {
-		m := msgs[i]
-		if m.Role != "user" || m.Data == nil || m.Data["attachments"] == nil {
-			continue
-		}
-		if m.Content == j.Prompt || j.Prompt == m.Content {
-			pick = m
-			break
-		}
-	}
-	if pick == nil {
-		return
-	}
-	raw := pick.Data["attachments"]
-	ids := attachmentIDs(raw)
-	if len(ids) == 0 {
+	if j == nil || len(j.AttachIDs) == 0 || len(j.Images) > 0 {
 		return
 	}
 	var blobs []store.Blob
 	var notes strings.Builder
-	for _, id := range ids {
+	for _, id := range j.AttachIDs {
 		b, err := r.store.Blob(ctx, id)
 		if err != nil {
 			continue
@@ -406,7 +399,9 @@ func (r *Runtime) reloadJobAttachments(ctx context.Context, j *Job) {
 		}
 	}
 	j.Images = ImagesFromBlobs(blobs)
-	j.FileNotes = notes.String()
+	if j.FileNotes == "" {
+		j.FileNotes = notes.String()
+	}
 }
 
 func truncateRunesUTF8(s string, n int) string {
@@ -420,22 +415,21 @@ func truncateRunesUTF8(s string, n int) string {
 	return s
 }
 
-func attachmentIDs(raw any) []string {
-	list, ok := raw.([]any)
-	if !ok {
+func stringIDs(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		var ids []string
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				ids = append(ids, s)
+			}
+		}
+		return ids
+	default:
 		return nil
 	}
-	var ids []string
-	for _, item := range list {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		if id, ok := m["blob"].(string); ok && id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }
 
 // ClearChat wipes one person's chat with a bot and starts it fresh: the
