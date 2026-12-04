@@ -317,10 +317,10 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		prompt = content
 	}
 	var attachIDs []string
-	for _, m := range meta {
-		attachIDs = append(attachIDs, m.Blob)
+	for _, am := range meta {
+		attachIDs = append(attachIDs, am.Blob)
 	}
-	s.Runtime.Enqueue(runs.Job{Bot: b, For: u.ID, Prompt: prompt, Trigger: "chat", Images: runs.ImagesFromBlobs(imgs), FileNotes: notes, AttachIDs: attachIDs})
+	s.Runtime.Enqueue(runs.Job{Bot: b, For: u.ID, Prompt: prompt, Trigger: "chat", Images: runs.ImagesFromBlobs(imgs), FileNotes: notes, AttachIDs: attachIDs, MessageID: m.ID})
 	writeJSON(w, 201, m)
 }
 

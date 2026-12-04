@@ -978,11 +978,11 @@ func (s *Server) sendGroupMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	images := runs.ImagesFromBlobs(imgs)
 	var attachIDs []string
-	for _, m := range meta {
-		attachIDs = append(attachIDs, m.Blob)
+	for _, am := range meta {
+		attachIDs = append(attachIDs, am.Blob)
 	}
 	for _, b := range bots {
-		s.Runtime.Enqueue(runs.Job{Bot: b, Group: g, Trigger: "chat", Images: images, FileNotes: notes, AttachIDs: attachIDs})
+		s.Runtime.Enqueue(runs.Job{Bot: b, Group: g, Trigger: "chat", Images: images, FileNotes: notes, AttachIDs: attachIDs, MessageID: m.ID})
 	}
 	writeJSON(w, 201, m)
 }

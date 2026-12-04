@@ -76,6 +76,8 @@ type Job struct {
 	// AttachIDs are blob ids for Images/FileNotes, persisted on the queue
 	// row so a restart can reload them without guessing from the transcript.
 	AttachIDs []string
+	// MessageID is the chat row that started this job (group attach pairing).
+	MessageID string
 
 	round     string // the round this run's asks go into, once it sends one
 	joinRound string // set on the run that gets a round's answers back
@@ -1276,34 +1278,35 @@ func (r *Runtime) groupHistory(ctx context.Context, j *Job, who *store.User) ([]
 		// Not from the transcript, e.g. another bot's reply.
 		return hist, j.Prompt, theirs
 	}
-	// Prefer the transcript line that owns this job's attachments so
-	// Images/FileNotes aren't paired with a newer unrelated message.
-	if idx := groupAttachIndex(msgs, j.AttachIDs); idx >= 0 {
-		speaker := who.Name
-		line := speaker + ": " + msgs[idx].Content
-		var out []kritrim.Message
-		// Rebuild hist up to (not including) that message, using the same
-		// speaker rules as above.
-		for _, m := range msgs[:idx] {
-			if m.Role != "user" && m.Role != "bot" {
-				continue
-			}
-			if m.Role == "bot" && m.BotID == j.Bot.ID {
-				out = append(out, kritrim.Message{Role: kritrim.RoleAssistant, Content: m.Content})
-				continue
-			}
-			sp := who.Name
-			if m.Role == "bot" {
-				if names[m.BotID] == "" {
-					if mb, err := r.store.GetBot(ctx, j.Group.SpaceID, m.BotID); err == nil {
-						names[m.BotID] = mb.Name
-					}
+	if j.MessageID != "" {
+		if idx := groupSourceIndex(msgs, j.MessageID); idx >= 0 {
+			line := who.Name + ": " + msgs[idx].Content
+			var out []kritrim.Message
+			for _, m := range msgs[:idx] {
+				if m.Role != "user" && m.Role != "bot" {
+					continue
 				}
-				sp = names[m.BotID]
+				if m.Role == "bot" && m.BotID == j.Bot.ID {
+					out = append(out, kritrim.Message{Role: kritrim.RoleAssistant, Content: m.Content})
+					continue
+				}
+				sp := who.Name
+				if m.Role == "bot" {
+					if names[m.BotID] == "" {
+						if mb, err := r.store.GetBot(ctx, j.Group.SpaceID, m.BotID); err == nil {
+							names[m.BotID] = mb.Name
+						}
+					}
+					sp = names[m.BotID]
+				}
+				out = append(out, kritrim.Message{Role: kritrim.RoleUser, Content: sp + ": " + m.Content})
 			}
-			out = append(out, kritrim.Message{Role: kritrim.RoleUser, Content: sp + ": " + m.Content})
+			return out, line, theirs
 		}
-		return out, line, theirs
+		// Source fell outside the list window; still answer that row's text.
+		if src, err := r.store.GetMessage(ctx, j.MessageID); err == nil && src.GroupID == j.Group.ID {
+			return hist, who.Name + ": " + src.Content, theirs
+		}
 	}
 	if len(hist) == 0 || hist[len(hist)-1].Role != kritrim.RoleUser {
 		return hist, "(Your turn. Reply if you have something useful to add; otherwise reply with a short acknowledgement.)", theirs
@@ -1312,36 +1315,13 @@ func (r *Runtime) groupHistory(ctx context.Context, j *Job, who *store.User) ([]
 	return hist[:len(hist)-1], last, theirs
 }
 
-func groupAttachIndex(msgs []*store.Message, ids []string) int {
-	if len(ids) == 0 {
+func groupSourceIndex(msgs []*store.Message, id string) int {
+	if id == "" {
 		return -1
 	}
-	want := map[string]bool{}
-	for _, id := range ids {
-		want[id] = true
-	}
-	for i := len(msgs) - 1; i >= 0; i-- {
-		m := msgs[i]
-		if m.Role != "user" || m.Data == nil {
-			continue
-		}
-		raw, ok := m.Data["attachments"]
-		if !ok {
-			continue
-		}
-		list, ok := raw.([]any)
-		if !ok {
-			continue
-		}
-		for _, item := range list {
-			obj, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			id, _ := obj["blob"].(string)
-			if want[id] {
-				return i
-			}
+	for i, m := range msgs {
+		if m.ID == id {
+			return i
 		}
 	}
 	return -1

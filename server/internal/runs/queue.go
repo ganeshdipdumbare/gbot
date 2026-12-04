@@ -47,7 +47,7 @@ func (r *Runtime) enqueue(j Job, recovered bool) {
 			groupID, chatUser = j.Group.ID, ""
 		}
 		dec := decisionMap(j.Decisions)
-		if len(j.AttachIDs) > 0 || j.FileNotes != "" {
+		if len(j.AttachIDs) > 0 || j.FileNotes != "" || j.MessageID != "" {
 			if dec == nil {
 				dec = map[string]any{}
 			}
@@ -56,6 +56,9 @@ func (r *Runtime) enqueue(j Job, recovered bool) {
 			}
 			if j.FileNotes != "" {
 				dec["_filenotes"] = j.FileNotes
+			}
+			if j.MessageID != "" {
+				dec["_msgid"] = j.MessageID
 			}
 		}
 		q := &store.QueueItem{
@@ -335,6 +338,9 @@ func (r *Runtime) jobFromQueue(ctx context.Context, q *store.QueueItem) (*Job, e
 	if len(q.Decisions) > 0 {
 		if notes, ok := q.Decisions["_filenotes"].(string); ok {
 			j.FileNotes = notes
+		}
+		if mid, ok := q.Decisions["_msgid"].(string); ok {
+			j.MessageID = mid
 		}
 		if raw, ok := q.Decisions["_attachments"]; ok {
 			j.AttachIDs = stringIDs(raw)
