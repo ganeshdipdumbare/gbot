@@ -281,23 +281,46 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text string `json:"text"`
+		Text             string            `json:"text"`
+		Attachments      []string          `json:"attachments"`
+		AttachmentNames  map[string]string `json:"attachmentNames"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
 	body.Text = strings.TrimSpace(body.Text)
-	if body.Text == "" || len(body.Text) > 32000 {
+	meta, imgs, notes, errMsg := s.resolveAttachments(r, body.Attachments, body.AttachmentNames)
+	if errMsg != "" {
+		writeErr(w, 400, errMsg)
+		return
+	}
+	if body.Text == "" && len(meta) == 0 {
 		writeErr(w, 400, "message must be 1 to 32000 characters")
 		return
 	}
-	m := &store.Message{BotID: b.ID, Role: "user", Content: body.Text, ChatUser: u.ID}
+	if len(body.Text) > 32000 {
+		writeErr(w, 400, "message must be 1 to 32000 characters")
+		return
+	}
+	content := placeholderContent(body.Text, meta)
+	m := &store.Message{BotID: b.ID, Role: "user", Content: content, ChatUser: u.ID}
+	if len(meta) > 0 {
+		m.Data = map[string]any{"attachments": attachmentsToData(meta)}
+	}
 	if err := s.Store.AddMessage(r.Context(), m, &u.ID); err != nil {
 		writeErr(w, 500, "could not send")
 		return
 	}
 	s.Hub.Publish(u.SpaceID, []string{u.ID}, runs.Event{Type: "message", BotID: b.ID, Data: m})
-	s.Runtime.Enqueue(runs.Job{Bot: b, For: u.ID, Prompt: body.Text, Trigger: "chat"})
+	prompt := body.Text
+	if prompt == "" {
+		prompt = content
+	}
+	var attachIDs []string
+	for _, am := range meta {
+		attachIDs = append(attachIDs, am.Blob)
+	}
+	s.Runtime.Enqueue(runs.Job{Bot: b, For: u.ID, Prompt: prompt, Trigger: "chat", Images: runs.ImagesFromBlobs(imgs), FileNotes: notes, AttachIDs: attachIDs, MessageID: m.ID})
 	writeJSON(w, 201, m)
 }
 

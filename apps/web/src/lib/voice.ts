@@ -89,29 +89,61 @@ const plain = (md: string) =>
   md.replace(/```[\s\S]*?```/g, " (code) ").replace(/`([^`]+)`/g, "$1").replace(/[*_#>|]/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
 
 let audio: HTMLAudioElement | null = null;
+let settleSpeak: (() => void) | null = null;
+let speakGen = 0;
 
 export async function speak(text: string, voice?: string) {
   stopSpeaking();
+  const gen = ++speakGen;
   const t = plain(text).slice(0, 4000);
   if (!t) return;
   const v = await voiceInfo();
+  if (gen !== speakGen) return;
   if (v.speak) {
     const blob = await api.speak(t, voice);
-    audio = new Audio(URL.createObjectURL(blob));
-    await audio.play();
+    if (gen !== speakGen) return;
+    const url = URL.createObjectURL(blob);
+    audio = new Audio(url);
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        if (settleSpeak === done) settleSpeak = null;
+        URL.revokeObjectURL(url);
+        resolve();
+      };
+      settleSpeak = done;
+      if (gen !== speakGen || !audio) return done();
+      audio.onended = done;
+      audio.onerror = done;
+      audio.play().catch(done);
+    });
     return;
   }
+  if (gen !== speakGen) return;
   const u = new SpeechSynthesisUtterance(t);
   const match = speechSynthesis.getVoices().find((x) => x.name === voice);
   if (match) u.voice = match;
   u.rate = 1.03;
-  speechSynthesis.speak(u);
+  await new Promise<void>((resolve) => {
+    const done = () => {
+      if (settleSpeak === done) settleSpeak = null;
+      resolve();
+    };
+    settleSpeak = done;
+    if (gen !== speakGen) return done();
+    u.onend = done;
+    u.onerror = done;
+    speechSynthesis.speak(u);
+  });
 }
 
 export function stopSpeaking() {
+  speakGen++;
   audio?.pause();
   audio = null;
   if ("speechSynthesis" in window) speechSynthesis.cancel();
+  const done = settleSpeak;
+  settleSpeak = null;
+  done?.();
 }
 
 /** The operating system's voices, local ones first. */
@@ -119,7 +151,7 @@ export function useSystemVoices() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   useEffect(() => {
     if (!("speechSynthesis" in window)) return;
-    const load = () => setVoices(speechSynthesis.getVoices().filter((v) => v.lang.startsWith(navigator.language.slice(0, 2))).sort((a, b) => Number(b.localService) - Number(a.localService)));
+    const load = () => setVoices([...speechSynthesis.getVoices()].sort((a, b) => Number(b.localService) - Number(a.localService) || a.name.localeCompare(b.name)));
     load();
     speechSynthesis.addEventListener("voiceschanged", load);
     return () => speechSynthesis.removeEventListener("voiceschanged", load);

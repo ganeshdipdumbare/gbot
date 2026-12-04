@@ -69,6 +69,15 @@ type Job struct {
 	QueueID   string // the durable queue record behind a chat run
 	Root      string // the person's request this run is part of
 	RoutineID string // set when triggered by a routine, for spend forecasting
+	// Images the person attached this turn (vision).
+	Images []kritrim.Image
+	// FileNotes are plain-text attachment summaries appended to the prompt.
+	FileNotes string
+	// AttachIDs are blob ids for Images/FileNotes, persisted on the queue
+	// row so a restart can reload them without guessing from the transcript.
+	AttachIDs []string
+	// MessageID is the chat row that started this job (group attach pairing).
+	MessageID string
 
 	round     string // the round this run's asks go into, once it sends one
 	joinRound string // set on the run that gets a round's answers back
@@ -83,6 +92,21 @@ type Job struct {
 	// exchange cards, not into this bot's chat. An ask's answer goes back
 	// to the sender with the rest of its round (see rounds.go).
 	exchange []*store.Message
+}
+
+// ImagesFromBlobs turns stored pictures into kritrim vision inputs.
+func ImagesFromBlobs(blobs []store.Blob) []kritrim.Image {
+	if len(blobs) == 0 {
+		return nil
+	}
+	out := make([]kritrim.Image, 0, len(blobs))
+	for _, b := range blobs {
+		if !strings.HasPrefix(b.Mime, "image/") || len(b.Bytes) == 0 {
+			continue
+		}
+		out = append(out, kritrim.Image{MediaType: b.Mime, Data: b.Bytes})
+	}
+	return out
 }
 
 // user is the person a run is for: a group's creator, or the person whose
@@ -847,7 +871,11 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 			// The cards were answered after the run had already moved on.
 			err = errors.New("that run already moved on")
 		default:
-			res, err = runAgent.Run(ctx, notes+j.Prompt, kritrim.Thread(th), kritrim.User(userID), kritrim.OnEvent(onEvent))
+			opts := []kritrim.Option{kritrim.Thread(th), kritrim.User(userID), kritrim.OnEvent(onEvent)}
+			if len(j.Images) > 0 {
+				opts = append(opts, kritrim.Images(j.Images...))
+			}
+			res, err = runAgent.Run(ctx, notes+j.Prompt+j.FileNotes, opts...)
 			delivered = true
 		}
 	} else {
@@ -867,7 +895,11 @@ func (r *Runtime) run(ctx context.Context, j *Job) {
 				rc.allowFetch(u)
 			}
 			_ = r.sessions.Save(bg, &kritrim.Session{ID: th, Messages: history})
-			res, err = runAgent.Run(ctx, notes+prompt, kritrim.Thread(th), kritrim.User(userID), kritrim.OnEvent(onEvent))
+			opts := []kritrim.Option{kritrim.Thread(th), kritrim.User(userID), kritrim.OnEvent(onEvent)}
+			if len(j.Images) > 0 {
+				opts = append(opts, kritrim.Images(j.Images...))
+			}
+			res, err = runAgent.Run(ctx, notes+prompt+j.FileNotes, opts...)
 			delivered = true
 		}
 	}
@@ -1216,16 +1248,59 @@ func (r *Runtime) handoff(j *Job, reply string) {
 func (r *Runtime) groupHistory(ctx context.Context, j *Job, who *store.User) ([]kritrim.Message, string, []string) {
 	msgs, _ := r.store.ListGroupMessages(ctx, j.Group.ID, nil, 40)
 	names := map[string]string{}
+	if j.Prompt != "" {
+		// Not from the transcript, e.g. another bot's reply.
+		hist, theirs := r.groupView(ctx, j, who, msgs, names, -1, -1)
+		return hist, j.Prompt, theirs
+	}
+	if j.MessageID != "" {
+		if out, line, links, ok := r.groupCutAt(ctx, j, who, msgs, names); ok {
+			return out, line, links
+		}
+		// Source left the newest window: page a window that ends at it so
+		// history stays chronologically before that turn (never after).
+		if src, err := r.store.GetMessage(ctx, j.MessageID); err == nil && src.GroupID == j.Group.ID {
+			end := src.CreatedAt.Add(time.Millisecond)
+			page, _ := r.store.ListGroupMessages(ctx, j.Group.ID, &end, 40)
+			if out, line, links, ok := r.groupCutAt(ctx, j, who, page, names); ok {
+				return out, line, links
+			}
+			return nil, who.Name + ": " + src.Content, nil
+		}
+	}
+	hist, theirs := r.groupView(ctx, j, who, msgs, names, -1, -1)
+	if len(hist) == 0 || hist[len(hist)-1].Role != kritrim.RoleUser {
+		return hist, "(Your turn. Reply if you have something useful to add; otherwise reply with a short acknowledgement.)", theirs
+	}
+	last := hist[len(hist)-1].Content
+	return hist[:len(hist)-1], last, theirs
+}
+
+// groupView walks msgs once. histEnd and linkEnd are exclusive upper bounds
+// (-1 means the full slice) for model history and web_fetch-trusted links.
+func (r *Runtime) groupView(ctx context.Context, j *Job, who *store.User, msgs []*store.Message, names map[string]string, histEnd, linkEnd int) ([]kritrim.Message, []string) {
+	if histEnd < 0 || histEnd > len(msgs) {
+		histEnd = len(msgs)
+	}
+	if linkEnd < 0 || linkEnd > len(msgs) {
+		linkEnd = len(msgs)
+	}
+	end := histEnd
+	if linkEnd > end {
+		end = linkEnd
+	}
 	var hist []kritrim.Message
-	// Links the person wrote in this chat: web_fetch may read them. A bot's
-	// message in the group can't vouch for a link.
 	var theirs []string
-	for _, m := range msgs {
+	for i := 0; i < end; i++ {
+		m := msgs[i]
 		if m.Role != "user" && m.Role != "bot" {
 			continue
 		}
-		if m.Role == "user" && !j.Untrusted && j.Trigger == "chat" {
+		if i < linkEnd && m.Role == "user" && !j.Untrusted && j.Trigger == "chat" {
 			theirs = append(theirs, linksIn(m.Content)...)
+		}
+		if i >= histEnd {
+			continue
 		}
 		if m.Role == "bot" && m.BotID == j.Bot.ID {
 			hist = append(hist, kritrim.Message{Role: kritrim.RoleAssistant, Content: m.Content})
@@ -1242,15 +1317,28 @@ func (r *Runtime) groupHistory(ctx context.Context, j *Job, who *store.User) ([]
 		}
 		hist = append(hist, kritrim.Message{Role: kritrim.RoleUser, Content: speaker + ": " + m.Content})
 	}
-	if j.Prompt != "" {
-		// Not from the transcript, e.g. another bot's reply.
-		return hist, j.Prompt, theirs
+	return hist, theirs
+}
+
+func (r *Runtime) groupCutAt(ctx context.Context, j *Job, who *store.User, msgs []*store.Message, names map[string]string) ([]kritrim.Message, string, []string, bool) {
+	idx := groupSourceIndex(msgs, j.MessageID)
+	if idx < 0 {
+		return nil, "", nil, false
 	}
-	if len(hist) == 0 || hist[len(hist)-1].Role != kritrim.RoleUser {
-		return hist, "(Your turn. Reply if you have something useful to add; otherwise reply with a short acknowledgement.)", theirs
+	out, links := r.groupView(ctx, j, who, msgs, names, idx, idx+1)
+	return out, who.Name + ": " + msgs[idx].Content, links, true
+}
+
+func groupSourceIndex(msgs []*store.Message, id string) int {
+	if id == "" {
+		return -1
 	}
-	last := hist[len(hist)-1].Content
-	return hist[:len(hist)-1], last, theirs
+	for i, m := range msgs {
+		if m.ID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 func (r *Runtime) event(c convo, b *store.Bot, text string, data map[string]any) {

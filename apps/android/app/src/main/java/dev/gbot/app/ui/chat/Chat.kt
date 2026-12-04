@@ -118,7 +118,7 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
     }
     // Read finished replies aloud for bots that have it on.
     LaunchedEffect(key) {
-        app.live.events.collect { e ->
+        app.events.bus.collect { e ->
             if (e.s("type") != "message_done") return@collect
             val d = e["data"] as? kotlinx.serialization.json.JsonObject ?: return@collect
             if (d.s("role") != "bot") return@collect
@@ -126,6 +126,8 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
             if (k != key || !app.store.foreground) return@collect
             val b = app.store.now.bots.find { it.id == d.s("botId") }
             val content = d.s("content").orEmpty()
+            // LiveCall already speaks replies for an active call on this chat.
+            if (LiveCallController.activeChat == key) return@collect
             if (b?.readAloud == true && content.isNotBlank()) runCatching { app.voice.speak(content, b.voice) }
         }
     }
@@ -193,7 +195,9 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
                 busy = busy,
                 prefill = prefill,
                 mentionable = if (group != null) members else s.bots.filter { it.id != bot?.id },
-                onSend = { t -> app.voice.stop(); scope.launch { app.store.sendMessage(key, t) } },
+                chatKey = key,
+                botVoice = bot?.voice,
+                onSend = { t, atts -> app.voice.stop(); scope.launch { app.store.sendMessage(key, t, atts) } },
                 onStop = { scope.attempt(fail = "Couldn't stop") { if (bot != null) app.api.stop(bot.id) else app.api.stopGroup(group!!.id) } },
             )
         }

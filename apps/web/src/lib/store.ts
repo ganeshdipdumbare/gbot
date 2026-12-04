@@ -192,18 +192,46 @@ export async function clearQueue(k: ChatKey) {
 /** Resends a message that failed to send. */
 export function retry(k: ChatKey, m: Message) {
   set((s) => ({ messages: { ...s.messages, [k]: (s.messages[k] ?? []).filter((x) => x.id !== m.id) } }));
-  return sendMessage(k, m.content);
+  const atts = Array.isArray(m.data?.attachments)
+    ? (m.data!.attachments as PendingAttachment[]).map(({ blob, mime, name, size, kind }) => ({ blob, mime, name, size, kind }))
+    : undefined;
+  // Attachment-only sends used a placeholder as content; retry with empty text + attachments.
+  const text = atts?.length && /^(Shared (a )?(photo|photos|video|videos|file|files|attachments))$/i.test(m.content.trim()) ? "" : m.content;
+  return sendMessage(k, text, atts);
 }
 
-export async function sendMessage(k: ChatKey, text: string) {
+export type PendingAttachment = { blob: string; mime: string; name: string; size: number; kind: string; previewUrl?: string };
+
+function placeholderFor(attachments?: PendingAttachment[]) {
+  if (!attachments?.length) return "";
+  const nImg = attachments.filter((a) => a.kind === "image").length;
+  const nVid = attachments.filter((a) => a.kind === "video").length;
+  const nFile = attachments.length - nImg - nVid;
+  if (nImg && !nVid && !nFile) return nImg === 1 ? "Shared a photo" : "Shared photos";
+  if (nVid && !nImg && !nFile) return nVid === 1 ? "Shared a video" : "Shared videos";
+  if (nFile && !nImg && !nVid) return nFile === 1 ? "Shared a file" : "Shared files";
+  return "Shared attachments";
+}
+
+export async function sendMessage(k: ChatKey, text: string, attachments?: PendingAttachment[]) {
   askToNotify();
   const group = isGroupKey(k) ? k.slice(2) : undefined;
-  const tmp: Message = { id: "tmp-" + Math.random().toString(36).slice(2), botId: group ? undefined : k, groupId: group, role: "user", content: text, createdAt: new Date().toISOString(), pending: true };
+  const ids = attachments?.map((a) => a.blob);
+  const attachmentNames = attachments?.length
+    ? Object.fromEntries(attachments.map((a) => [a.blob, a.name]))
+    : undefined;
+  const data = attachments?.length
+    ? { attachments: attachments.map(({ blob, mime, name, size, kind }) => ({ blob, mime, name, size, kind })) }
+    : undefined;
+  const tmp: Message = {
+    id: "tmp-" + Math.random().toString(36).slice(2), botId: group ? undefined : k, groupId: group, role: "user",
+    content: text || placeholderFor(attachments), createdAt: new Date().toISOString(), pending: true, data,
+  };
   set((s) => ({ messages: { ...s.messages, [k]: [...(s.messages[k] ?? []), tmp] } }));
   if (!group) set((s) => ({ presence: { ...s.presence, [k]: { ...s.presence[k], state: "thinking" } } }));
   touchLast(tmp);
   try {
-    const real = group ? await api.sendGroup(group, text) : await api.send(k, text);
+    const real = group ? await api.sendGroup(group, text, ids, attachmentNames) : await api.send(k, text, ids, attachmentNames);
     set((s) => {
       const list = s.messages[k] ?? [];
       const has = list.some((m) => m.id === real.id);

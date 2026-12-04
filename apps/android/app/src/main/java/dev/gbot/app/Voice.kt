@@ -10,35 +10,54 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice as TtsVoice
 import dev.gbot.app.net.Api
 import dev.gbot.app.net.VoiceInfo
+import dev.gbot.app.voice.KittenTts
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.coroutines.resume
 
 /**
  * Voice, as on the web: dictation goes to the server's own speech-to-text
  * when it has one, otherwise to the phone's recognizer; reading aloud uses
- * the server's voice when set up, otherwise the phone's voices.
+ * the server's voice when set up, otherwise the best on-device neural system
+ * voice (Kitten voice names map to gender). Kitten Mini assets download only
+ * from a live call / settings, not on every speak.
  */
 class Voice(private val context: Context) {
     private val api: Api get() = GbotApp.instance.api
     private var info: VoiceInfo? = null
     suspend fun info(): VoiceInfo = info ?: runCatching { api.voice() }.getOrDefault(VoiceInfo()).also { info = it }
+    fun invalidateInfo() { info = null }
 
     private var tts: TextToSpeech? = null
     private var ttsReady = CompletableDeferred<Boolean>()
     private var player: MediaPlayer? = null
+    private var speakDone: CompletableDeferred<Unit>? = null
+    private var mediaDone: ((Unit) -> Unit)? = null
+    private var lastVoiceKey: String? = null
 
     private fun ensureTts(): TextToSpeech {
         tts?.let { return it }
         ttsReady = CompletableDeferred()
-        return TextToSpeech(context) { ttsReady.complete(it == TextToSpeech.SUCCESS) }.also { tts = it }
+        return TextToSpeech(context) { ttsReady.complete(it == TextToSpeech.SUCCESS) }.also { engine ->
+            tts = engine
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) { speakDone?.complete(Unit) }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { speakDone?.complete(Unit) }
+                override fun onError(utteranceId: String?, errorCode: Int) { speakDone?.complete(Unit) }
+            })
+        }
     }
 
     /** The phone's voices for your language, on-device ones first. */
@@ -48,9 +67,16 @@ class Voice(private val context: Context) {
         val lang = Locale.getDefault().language
         return runCatching { t.voices.orEmpty() }.getOrDefault(emptySet())
             .filter { it.locale.language == lang }
-            .sortedWith(compareBy<TtsVoice>({ it.isNetworkConnectionRequired }, { it.name }))
+            .sortedWith(
+                compareBy<TtsVoice>(
+                    { it.isNetworkConnectionRequired },
+                    { -it.quality },
+                    { it.name },
+                ),
+            )
     }
 
+    /** Speaks [text] and suspends until playback finishes (or is stopped). */
     suspend fun speak(text: String, voice: String?) {
         stop()
         val t = plain(text).take(4000)
@@ -58,25 +84,92 @@ class Voice(private val context: Context) {
         if (info().speak) {
             val bytes = api.speak(t, voice?.takeIf { it.isNotEmpty() })
             val f = withContext(Dispatchers.IO) { File.createTempFile("speak", ".audio", context.cacheDir).apply { writeBytes(bytes); deleteOnExit() } }
-            player = MediaPlayer().apply {
-                setDataSource(f.absolutePath)
-                setOnCompletionListener { it.release(); f.delete(); if (player === it) player = null }
-                prepare()
-                start()
+            suspendCancellableCoroutine { cont ->
+                fun finish() {
+                    mediaDone = null
+                    if (cont.isActive) cont.resume(Unit)
+                }
+                mediaDone = { finish() }
+                val mp = MediaPlayer().apply {
+                    setDataSource(f.absolutePath)
+                    setOnCompletionListener {
+                        it.release(); f.delete()
+                        if (player === it) player = null
+                        finish()
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        release(); f.delete()
+                        if (player === this) player = null
+                        finish()
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                player = mp
+                cont.invokeOnCancellation { stop() }
             }
             return
         }
         val engine = ensureTts()
         if (!ttsReady.await()) throw IllegalStateException("No voice is available on this phone")
-        if (!voice.isNullOrEmpty()) runCatching { engine.voices.find { it.name == voice }?.let { engine.voice = it } }
-        engine.setSpeechRate(1.03f)
+        pickLocalVoice(engine, voice)
+        engine.setSpeechRate(1.02f)
+        val done = CompletableDeferred<Unit>()
+        speakDone = done
         engine.speak(t, TextToSpeech.QUEUE_FLUSH, null, "gbot")
+        try {
+            done.await()
+        } finally {
+            if (speakDone === done) speakDone = null
+        }
+    }
+
+    private fun pickLocalVoice(engine: TextToSpeech, voice: String?) {
+        val key = voice.orEmpty()
+        if (key == lastVoiceKey && engine.voice != null) return
+        if (!voice.isNullOrEmpty()) {
+            val exact = runCatching { engine.voices.find { it.name == voice } }.getOrNull()
+            if (exact != null) {
+                engine.voice = exact
+                lastVoiceKey = key
+                return
+            }
+        }
+        val preferFemale = KittenTts.preferFemale(voice)
+        val lang = Locale.getDefault().language
+        val best = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
+            .filter { it.locale.language == lang && !it.isNetworkConnectionRequired }
+            .sortedWith(
+                compareByDescending<TtsVoice> { it.quality }
+                    .thenBy {
+                        val n = it.name.lowercase()
+                        when (preferFemale) {
+                            true -> if (Regex("""(^|[^a-z])female([^a-z]|$)""").containsMatchIn(n) || n.contains("f0") || n.contains("sfg")) 0 else 1
+                            false -> if (
+                                (n.contains("male") && !n.contains("female")) ||
+                                    n.contains("m0") || n.contains("sid")
+                            ) 0 else 1
+                            null -> 0
+                        }
+                    }
+                    .thenBy { it.name },
+            )
+            .firstOrNull()
+        if (best != null) {
+            engine.voice = best
+            lastVoiceKey = key
+        }
     }
 
     fun stop() {
         player?.runCatching { stop(); release() }
         player = null
         tts?.stop()
+        speakDone?.complete(Unit)
+        speakDone = null
+        mediaDone?.invoke(Unit)
+        mediaDone = null
     }
 
     companion object {

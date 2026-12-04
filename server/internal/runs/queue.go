@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ganeshdipdumbare/kritrim"
 
@@ -45,10 +46,25 @@ func (r *Runtime) enqueue(j Job, recovered bool) {
 		if j.Group != nil {
 			groupID, chatUser = j.Group.ID, ""
 		}
+		dec := decisionMap(j.Decisions)
+		if len(j.AttachIDs) > 0 || j.FileNotes != "" || j.MessageID != "" {
+			if dec == nil {
+				dec = map[string]any{}
+			}
+			if len(j.AttachIDs) > 0 {
+				dec["_attachments"] = j.AttachIDs
+			}
+			if j.FileNotes != "" {
+				dec["_filenotes"] = j.FileNotes
+			}
+			if j.MessageID != "" {
+				dec["_msgid"] = j.MessageID
+			}
+		}
 		q := &store.QueueItem{
 			SpaceID: j.Bot.SpaceID, BotID: j.Bot.ID, GroupID: groupID, ChatUser: chatUser,
 			Prompt: j.Prompt, Trigger: j.Trigger, Untrusted: j.Untrusted, Depth: j.Depth,
-			Thread: j.Thread, Decisions: decisionMap(j.Decisions),
+			Thread: j.Thread, Decisions: dec,
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := r.store.Enqueue(ctx, q); err != nil {
@@ -320,13 +336,106 @@ func (r *Runtime) jobFromQueue(ctx context.Context, q *store.QueueItem) (*Job, e
 		j.Group, j.For = g, g.UserID
 	}
 	if len(q.Decisions) > 0 {
-		raw, _ := json.Marshal(q.Decisions)
-		var d map[string]kritrim.Decision
-		if json.Unmarshal(raw, &d) == nil {
-			j.Decisions = d
+		if notes, ok := q.Decisions["_filenotes"].(string); ok {
+			j.FileNotes = notes
+		}
+		if mid, ok := q.Decisions["_msgid"].(string); ok {
+			j.MessageID = mid
+		}
+		if raw, ok := q.Decisions["_attachments"]; ok {
+			j.AttachIDs = stringIDs(raw)
+		}
+		clean := map[string]any{}
+		for k, v := range q.Decisions {
+			if strings.HasPrefix(k, "_") {
+				continue
+			}
+			clean[k] = v
+		}
+		if len(clean) > 0 {
+			raw, _ := json.Marshal(clean)
+			var d map[string]kritrim.Decision
+			if json.Unmarshal(raw, &d) == nil {
+				j.Decisions = d
+			}
 		}
 	}
+	r.reloadJobAttachments(ctx, j)
 	return j, nil
+}
+
+// reloadJobAttachments rebuilds Images (and FileNotes if missing) from
+// durable AttachIDs after a restart.
+func (r *Runtime) reloadJobAttachments(ctx context.Context, j *Job) {
+	if j == nil || len(j.AttachIDs) == 0 || len(j.Images) > 0 {
+		return
+	}
+	var blobs []store.Blob
+	var notes strings.Builder
+	for _, id := range j.AttachIDs {
+		b, err := r.store.Blob(ctx, id)
+		if err != nil {
+			continue
+		}
+		kind := "file"
+		if strings.HasPrefix(b.Mime, "image/") {
+			kind = "image"
+		} else if strings.HasPrefix(b.Mime, "video/") {
+			kind = "video"
+		}
+		switch kind {
+		case "image":
+			blobs = append(blobs, *b)
+		case "video":
+			notes.WriteString("\n[The person attached a video (" + b.Mime + ").]")
+		default:
+			if strings.HasPrefix(b.Mime, "text/") || b.Mime == "application/json" {
+				text := string(b.Bytes)
+				if !utf8.ValidString(text) {
+					notes.WriteString("\n[The person attached a file (" + b.Mime + ") that isn't plain text.]")
+					break
+				}
+				if len(text) > 8000 {
+					text = truncateRunesUTF8(text, 8000) + "…"
+				}
+				notes.WriteString("\n[Attached file contents (" + b.Mime + "):\n" + text + "\n]")
+			} else {
+				notes.WriteString("\n[The person attached a file (" + b.Mime + ").]")
+			}
+		}
+	}
+	j.Images = ImagesFromBlobs(blobs)
+	if j.FileNotes == "" {
+		j.FileNotes = notes.String()
+	}
+}
+
+func truncateRunesUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
+func stringIDs(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		var ids []string
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				ids = append(ids, s)
+			}
+		}
+		return ids
+	default:
+		return nil
+	}
 }
 
 // ClearChat wipes one person's chat with a bot and starts it fresh: the

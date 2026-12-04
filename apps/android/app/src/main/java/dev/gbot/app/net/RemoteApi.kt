@@ -8,6 +8,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 
@@ -23,6 +24,7 @@ class RemoteApi(val http: Http) : Api {
             is Number -> put(k, v)
             is JsonElement -> put(k, v)
             is List<*> -> putJsonArray(k) { v.forEach { add(JsonPrimitive(it.toString())) } }
+            is Map<*, *> -> put(k, buildJsonObject { v.forEach { (mk, mv) -> if (mk is String && mv != null) put(mk, mv.toString()) } })
             else -> error("unsupported $k")
         }
     }
@@ -54,7 +56,15 @@ class RemoteApi(val http: Http) : Api {
     override suspend fun updateBot(id: String, b: JsonObject): Bot = http.send("PATCH", bot(id), b)
     override suspend fun archiveBot(id: String) { http.call("DELETE", bot(id), JsonObject(emptyMap())) }
     override suspend fun messages(id: String, before: String?): MessagesResp = http.get("${bot(id)}/messages${before?.let { "?before=${enc(it)}" } ?: ""}")
-    override suspend fun send(id: String, text: String): Message = http.send("POST", "${bot(id)}/messages", obj("text" to text))
+    override suspend fun send(id: String, text: String, attachments: List<String>?, attachmentNames: Map<String, String>?): Message =
+        http.send("POST", "${bot(id)}/messages", obj("text" to text, "attachments" to attachments, "attachmentNames" to attachmentNames))
+    override suspend fun uploadAttachment(bytes: ByteArray, filename: String, mime: String): AttachmentMeta {
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("file", filename, bytes.toRequestBody(mime.toMediaType()))
+            .build()
+        val res = http.raw("POST", "/api/attachments", body)
+        return res.use { json.decodeFromString(http.read(it, "/api/attachments")) }
+    }
     override suspend fun stop(id: String) { http.call("POST", "${bot(id)}/stop", JsonObject(emptyMap())) }
     override suspend fun queue(id: String): QueueResp = http.get("${bot(id)}/queue")
     override suspend fun groupQueue(id: String): QueueResp = http.get("/api/groups/$id/queue")
@@ -118,7 +128,8 @@ class RemoteApi(val http: Http) : Api {
     override suspend fun createGroup(name: String, botIds: List<String>): Group = http.send("POST", "/api/groups", obj("name" to name, "botIds" to botIds))
     override suspend fun archiveGroup(id: String) { http.call("DELETE", "/api/groups/$id", JsonObject(emptyMap())) }
     override suspend fun groupMessages(id: String, before: String?): MessagesResp = http.get("/api/groups/$id/messages${before?.let { "?before=${enc(it)}" } ?: ""}")
-    override suspend fun sendGroup(id: String, text: String): Message = http.send("POST", "/api/groups/$id/messages", obj("text" to text))
+    override suspend fun sendGroup(id: String, text: String, attachments: List<String>?, attachmentNames: Map<String, String>?): Message =
+        http.send("POST", "/api/groups/$id/messages", obj("text" to text, "attachments" to attachments, "attachmentNames" to attachmentNames))
     override suspend fun stopGroup(id: String) { http.call("POST", "/api/groups/$id/stop", JsonObject(emptyMap())) }
 
     // Voice

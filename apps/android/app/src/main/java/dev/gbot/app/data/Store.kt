@@ -209,20 +209,54 @@ class Store(private var api: Api, context: Context) {
 
     suspend fun retry(k: ChatKey, m: Message) {
         set { s -> s.copy(messages = s.messages + (k to s.messages[k].orEmpty().filter { it.id != m.id })) }
-        sendMessage(k, m.content)
+        val atts = (m.data?.get("attachments") as? kotlinx.serialization.json.JsonArray)?.mapNotNull { el ->
+            val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            dev.gbot.app.net.AttachmentMeta(
+                blob = o["blob"]?.let { (it as? JsonPrimitive)?.content }.orEmpty(),
+                mime = o["mime"]?.let { (it as? JsonPrimitive)?.content }.orEmpty(),
+                name = o["name"]?.let { (it as? JsonPrimitive)?.content }.orEmpty(),
+                size = o["size"]?.let { (it as? JsonPrimitive)?.content?.toIntOrNull() } ?: 0,
+                kind = o["kind"]?.let { (it as? JsonPrimitive)?.content }.orEmpty(),
+            ).takeIf { it.blob.isNotEmpty() }
+        }
+        val text = if (!atts.isNullOrEmpty() && m.content.trim().matches(Regex("^Shared (a )?(photo|photos|video|videos|file|files|attachments)$", RegexOption.IGNORE_CASE))) ""
+        else m.content
+        sendMessage(k, text, atts)
     }
 
-    suspend fun sendMessage(k: ChatKey, text: String) {
+    suspend fun sendMessage(k: ChatKey, text: String, attachments: List<dev.gbot.app.net.AttachmentMeta>? = null) {
         val group = if (isGroupKey(k)) k.drop(2) else null
+        val ids = attachments?.map { it.blob }
+        val names = attachments?.associate { it.blob to it.name }
+        val data = if (attachments.isNullOrEmpty()) null else buildJsonObject {
+            put("attachments", kotlinx.serialization.json.JsonArray(attachments.map {
+                buildJsonObject {
+                    put("blob", it.blob); put("mime", it.mime); put("name", it.name)
+                    put("size", it.size); put("kind", it.kind)
+                }
+            }))
+        }
+        val content = text.ifBlank {
+            when {
+                attachments.isNullOrEmpty() -> ""
+                attachments.all { it.kind == "image" } && attachments.size == 1 -> "Shared a photo"
+                attachments.all { it.kind == "image" } -> "Shared photos"
+                attachments.all { it.kind == "video" } && attachments.size == 1 -> "Shared a video"
+                attachments.all { it.kind == "video" } -> "Shared videos"
+                attachments.all { it.kind == "file" } && attachments.size == 1 -> "Shared a file"
+                attachments.all { it.kind == "file" } -> "Shared files"
+                else -> "Shared attachments"
+            }
+        }
         val tmp = Message(
             id = "tmp-" + UUID.randomUUID(), botId = if (group == null) k else null, groupId = group,
-            role = "user", content = text, createdAt = Instant.now().toString(), pending = true,
+            role = "user", content = content, createdAt = Instant.now().toString(), pending = true, data = data,
         )
         set { s -> s.copy(messages = s.messages + (k to (s.messages[k].orEmpty() + tmp))) }
         if (group == null) setPresence(k, (now.presence[k] ?: Presence()).copy(state = "thinking"))
         touchLast(tmp)
         try {
-            val real = if (group != null) api.sendGroup(group, text) else api.send(k, text)
+            val real = if (group != null) api.sendGroup(group, text, ids, names) else api.send(k, text, ids, names)
             set { s ->
                 val list = s.messages[k].orEmpty()
                 val has = list.any { it.id == real.id }

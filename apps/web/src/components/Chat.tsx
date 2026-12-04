@@ -115,8 +115,10 @@ export function Chat({ chatKey, onMenu, onSettings, onHatch, onComputer, panelOp
         placeholder={bot ? `Message ${bot.name}…` : `Message ${group!.name}…`}
         busy={busy}
         mentionable={group ? members : bots.filter((b) => b.id !== bot?.id)}
-        onSend={(t) => { stopSpeaking(); sendMessage(chatKey!, t); }}
+        onSend={(t, atts) => { stopSpeaking(); sendMessage(chatKey!, t, atts); }}
         onStop={() => (bot ? api.stop(bot.id) : api.stopGroup(group!.id))}
+        chatKey={chatKey!}
+        botVoice={bot?.voice}
       />
     </div>
   );
@@ -479,6 +481,23 @@ const Row = memo(function Row({ m, author, first, last, inGroup, chatKey, animat
         <div className={`px-3.5 py-2 text-[15px] leading-[22px] ${shape} ${mine
           ? `bg-[var(--bubble-me)] text-[var(--bubble-me-ink)] ${m.pending ? "opacity-60" : ""} ${failed ? "ring-1 ring-danger" : ""}`
           : "bg-surface text-ink"}`}>
+          {mine && Array.isArray(m.data?.attachments) && (
+            <div className="flex flex-wrap gap-1.5 mb-1.5">
+              {(m.data!.attachments as { blob: string; mime: string; name?: string; kind?: string }[]).map((a) =>
+                a.kind === "image" || a.mime?.startsWith("image/") ? (
+                  <a key={a.blob} href={`/api/blobs/${a.blob}`} target="_blank" rel="noopener noreferrer">
+                    <img src={`/api/blobs/${a.blob}`} alt={a.name || "Photo"} className="max-h-40 max-w-[200px] rounded-xl object-cover" />
+                  </a>
+                ) : a.kind === "video" || a.mime?.startsWith("video/") ? (
+                  <video key={a.blob} src={`/api/blobs/${a.blob}`} controls className="max-h-40 max-w-[240px] rounded-xl" />
+                ) : (
+                  <a key={a.blob} href={`/api/blobs/${a.blob}`} target="_blank" rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-black/10 text-[12.5px]">
+                    <Icon.folder /> {a.name || "File"}
+                  </a>
+                ))}
+            </div>
+          )}
           {mine ? (
             <div className="whitespace-pre-wrap break-words">{m.content}</div>
           ) : (

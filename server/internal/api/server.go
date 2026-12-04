@@ -170,7 +170,7 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
-		h.Set("Permissions-Policy", "camera=(), geolocation=(), microphone=(self)")
+		h.Set("Permissions-Policy", "camera=(self), geolocation=(), microphone=(self)")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		if s.SecureCookies {
 			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
@@ -195,7 +195,7 @@ func (s *Server) secure(next http.Handler) http.Handler {
 				return
 			}
 			limit := int64(1 << 20)
-			if strings.HasPrefix(r.URL.Path, "/api/voice/") {
+			if strings.HasPrefix(r.URL.Path, "/api/voice/") || r.URL.Path == "/api/attachments" {
 				limit = 25 << 20
 			} else if voxl {
 				limit = 100 << 20
