@@ -155,19 +155,6 @@ fun HomeScreen(nav: NavHostController) {
             IconBtn("users", "New group", { nav.navigate(R.NEW_GROUP) })
             IconBtn("plus", "New bot", { nav.navigate(R.HATCH) }, tint = g.ink)
         }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp).height(40.dp).clip(RoundedCornerShape(12.dp))
-                .background(g.surface).border(1.dp, g.line, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon("search", size = 16.dp, color = g.ink3)
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.weight(1f)) {
-                if (q.isEmpty()) Text("Search", style = T.body.copy(fontSize = 14.5.sp), color = g.ink3)
-                BasicTextField(q, { q = it }, singleLine = true, textStyle = T.body.copy(color = g.ink, fontSize = 14.5.sp), cursorBrush = SolidColor(g.live), modifier = Modifier.fillMaxWidth())
-            }
-            if (q.isNotEmpty()) IconBtn("close", "Clear search", { q = "" }, size = 28.dp)
-        }
         PullToRefreshBox(refreshing, onRefresh = { refreshing = true; scope.attempt { try { app.store.loadAll() } finally { refreshing = false } } }, Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 12.dp)) {
                 if (!s.loaded) items(5) { SkeletonRow() }
@@ -204,6 +191,19 @@ fun HomeScreen(nav: NavHostController) {
         // Footer, as the web sidebar: hidden bots, integrations, you.
         Box(Modifier.fillMaxWidth().height(1.dp).background(hair))
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).height(40.dp).clip(RoundedCornerShape(20.dp))
+                    .background(g.surface).border(1.dp, g.line, RoundedCornerShape(20.dp)).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon("search", size = 16.dp, color = g.ink3)
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (q.isEmpty()) Text("Search", style = T.body.copy(fontSize = 14.5.sp), color = g.ink3)
+                    BasicTextField(q, { q = it }, singleLine = true, textStyle = T.body.copy(color = g.ink, fontSize = 14.5.sp), cursorBrush = SolidColor(g.live), modifier = Modifier.fillMaxWidth())
+                }
+                if (q.isNotEmpty()) IconBtn("close", "Clear search", { q = "" }, size = 28.dp)
+            }
             if (hidden.isNotEmpty()) FooterRow({ Icon("eye", size = 15.dp, color = g.ink2) }, "Hidden (${hidden.size})") { showHidden = true }
             FooterRow({ Icon("plug", size = 15.dp, color = g.ink2) }, "Integrations") { nav.navigate(R.settings("integrations")) }
             Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).pressable { nav.navigate(R.SETTINGS) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -311,20 +311,20 @@ private fun Badge(n: Int) {
 private fun FeaturedBot(b: Bot, p: Presence?, computerOn: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
     val g = LocalG.current
     Column(
-        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp).clip(RoundedCornerShape(18.dp)).pressable(onLong = onLong, onClick = onClick).padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp).clip(RoundedCornerShape(18.dp)).pressable(onLong = onLong, onClick = onClick).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
-            Gbot(b.look, b.id, 96, mood = moodOf(p, b), live = p?.live == true || computerOn, sharedKey = "bot:${b.id}")
+        Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+            Gbot(b.look, b.id, 84, mood = moodOf(p, b), live = p?.live == true || computerOn, sharedKey = "bot:${b.id}")
             Box(
-                Modifier.align(Alignment.BottomEnd).offset(x = (-4).dp, y = (-4).dp).size(28.dp).clip(CircleShape)
+                Modifier.align(Alignment.BottomEnd).offset(x = (-2).dp, y = (-2).dp).size(26.dp).clip(CircleShape)
                     .background(Color(0xFFFF8A3D)).border(2.dp, g.chrome, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon("star", size = 14.dp, color = Color.White)
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(5.dp))
         Text(b.name, style = T.body.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, letterSpacing = (-0.2).sp), color = g.ink)
     }
 }
@@ -333,11 +333,11 @@ private fun FeaturedBot(b: Bot, p: Presence?, computerOn: Boolean, onClick: () -
 private fun RowShell(onClick: () -> Unit, onLong: () -> Unit, avatar: @Composable () -> Unit, name: String, pinned: Boolean, time: String, line: String, lineColor: Color, bold: Boolean, unread: Int) {
     val g = LocalG.current
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).pressable(onLong = onLong, onClick = onClick).padding(horizontal = 10.dp, vertical = 11.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).pressable(onLong = onLong, onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) { avatar() }
-        Spacer(Modifier.width(14.dp))
+        Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) { avatar() }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -368,7 +368,7 @@ fun BotRow(b: Bot, p: Presence?, computerOn: Boolean, unread: Int, onClick: () -
     val busy = isBusy(p)
     val blocked = p?.state == "blocked"
     RowShell(
-        onClick, onLong, { Gbot(b.look, b.id, 68, mood = moodOf(p, b), live = p?.live == true || computerOn, sharedKey = "bot:${b.id}") },
+        onClick, onLong, { Gbot(b.look, b.id, 60, mood = moodOf(p, b), live = p?.live == true || computerOn, sharedKey = "bot:${b.id}") },
         b.name, b.pinned, timeAgoLive(b.lastMessage?.createdAt),
         if (busy) statusOf(p!!) else preview(b.lastMessage?.content).ifEmpty { b.title.ifEmpty { "General-purpose bot" } },
         if (busy) (if (blocked) g.danger else g.live) else if (unread > 0) g.ink else g.ink2, busy || unread > 0, unread,
@@ -381,7 +381,7 @@ private fun GroupRow(gr: Group, bots: List<Bot>, presence: Map<String, Presence>
     val members = gr.botIds.mapNotNull { id -> bots.find { it.id == id } }
     val working = members.find { presence[it.id]?.state in listOf("thinking", "working") }
     RowShell(
-        onClick, onLong, { Stack(members, 38, presence) }, gr.name, false, timeAgoLive(gr.lastMessage?.createdAt),
+        onClick, onLong, { Stack(members, 34, presence) }, gr.name, false, timeAgoLive(gr.lastMessage?.createdAt),
         if (working != null) "${working.name} is ${presence[working.id]?.state}…" else preview(gr.lastMessage?.content).ifEmpty { members.joinToString(", ") { it.name } },
         if (working != null) g.live else if (unread > 0) g.ink else g.ink2, working != null || unread > 0, unread,
     )
@@ -390,9 +390,9 @@ private fun GroupRow(gr: Group, bots: List<Bot>, presence: Map<String, Presence>
 @Composable
 private fun SkeletonRow() {
     val g = LocalG.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(68.dp).shimmer().clip(CircleShape).background(g.surface2))
-        Spacer(Modifier.width(14.dp))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(60.dp).shimmer().clip(CircleShape).background(g.surface2))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.shimmer(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.width(110.dp).height(12.dp).clip(RoundedCornerShape(6.dp)).background(g.surface2))
             Box(Modifier.width(180.dp).height(10.dp).clip(RoundedCornerShape(6.dp)).background(g.surface2))
