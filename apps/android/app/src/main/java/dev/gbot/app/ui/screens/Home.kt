@@ -205,7 +205,6 @@ fun HomeScreen(nav: NavHostController) {
                 if (q.isNotEmpty()) IconBtn("close", "Clear search", { q = "" }, size = 28.dp)
             }
             if (hidden.isNotEmpty()) FooterRow({ Icon("eye", size = 15.dp, color = g.ink2) }, "Hidden (${hidden.size})") { showHidden = true }
-            FooterRow({ Icon("plug", size = 15.dp, color = g.ink2) }, "Integrations") { nav.navigate(R.settings("integrations")) }
             Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).pressable { nav.navigate(R.SETTINGS) }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(30.dp).clip(CircleShape).background(g.surface2), contentAlignment = Alignment.Center) {
                     Text(initials, style = T.tiny.copy(fontWeight = FontWeight.Medium), color = g.ink2)
