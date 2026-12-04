@@ -10,6 +10,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice as TtsVoice
 import dev.gbot.app.net.Api
 import dev.gbot.app.net.VoiceInfo
@@ -18,16 +19,18 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.coroutines.resume
 
 /**
  * Voice, as on the web: dictation goes to the server's own speech-to-text
  * when it has one, otherwise to the phone's recognizer; reading aloud uses
- * the server's voice when set up, otherwise KittenTTS-backed local speech
- * (best on-device neural system voice, with Kitten Mini assets cached for
- * the native ONNX path).
+ * the server's voice when set up, otherwise the best on-device neural system
+ * voice (Kitten voice names map to gender). Kitten Mini assets download only
+ * from a live call / settings, not on every speak.
  */
 class Voice(private val context: Context) {
     private val api: Api get() = GbotApp.instance.api
@@ -38,12 +41,22 @@ class Voice(private val context: Context) {
     private var tts: TextToSpeech? = null
     private var ttsReady = CompletableDeferred<Boolean>()
     private var player: MediaPlayer? = null
-    private var pickedNeural = false
+    private var speakDone: CompletableDeferred<Unit>? = null
+    private var lastVoiceKey: String? = null
 
     private fun ensureTts(): TextToSpeech {
         tts?.let { return it }
         ttsReady = CompletableDeferred()
-        return TextToSpeech(context) { ttsReady.complete(it == TextToSpeech.SUCCESS) }.also { tts = it }
+        return TextToSpeech(context) { ttsReady.complete(it == TextToSpeech.SUCCESS) }.also { engine ->
+            tts = engine
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) { speakDone?.complete(Unit) }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) { speakDone?.complete(Unit) }
+                override fun onError(utteranceId: String?, errorCode: Int) { speakDone?.complete(Unit) }
+            })
+        }
     }
 
     /** The phone's voices for your language, on-device ones first. */
@@ -62,6 +75,7 @@ class Voice(private val context: Context) {
             )
     }
 
+    /** Speaks [text] and suspends until playback finishes (or is stopped). */
     suspend fun speak(text: String, voice: String?) {
         stop()
         val t = plain(text).take(4000)
@@ -69,33 +83,53 @@ class Voice(private val context: Context) {
         if (info().speak) {
             val bytes = api.speak(t, voice?.takeIf { it.isNotEmpty() })
             val f = withContext(Dispatchers.IO) { File.createTempFile("speak", ".audio", context.cacheDir).apply { writeBytes(bytes); deleteOnExit() } }
-            player = MediaPlayer().apply {
-                setDataSource(f.absolutePath)
-                setOnCompletionListener { it.release(); f.delete(); if (player === it) player = null }
-                prepare()
-                start()
+            suspendCancellableCoroutine { cont ->
+                val mp = MediaPlayer().apply {
+                    setDataSource(f.absolutePath)
+                    setOnCompletionListener {
+                        it.release(); f.delete()
+                        if (player === it) player = null
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        release(); f.delete()
+                        if (player === this) player = null
+                        if (cont.isActive) cont.resume(Unit)
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                player = mp
+                cont.invokeOnCancellation { stop() }
             }
             return
         }
-        // Local / no server TTS: warm Kitten Mini assets, then speak with the
-        // best on-device neural system voice (Kitten voice names map to gender).
-        runCatching { GbotApp.instance.kitten.ensureReady() }
         val engine = ensureTts()
         if (!ttsReady.await()) throw IllegalStateException("No voice is available on this phone")
         pickLocalVoice(engine, voice)
         engine.setSpeechRate(1.02f)
+        val done = CompletableDeferred<Unit>()
+        speakDone = done
         engine.speak(t, TextToSpeech.QUEUE_FLUSH, null, "gbot")
+        try {
+            done.await()
+        } finally {
+            if (speakDone === done) speakDone = null
+        }
     }
 
-    private suspend fun pickLocalVoice(engine: TextToSpeech, voice: String?) {
+    private fun pickLocalVoice(engine: TextToSpeech, voice: String?) {
+        val key = voice.orEmpty()
+        if (key == lastVoiceKey && engine.voice != null) return
         if (!voice.isNullOrEmpty()) {
             val exact = runCatching { engine.voices.find { it.name == voice } }.getOrNull()
             if (exact != null) {
                 engine.voice = exact
+                lastVoiceKey = key
                 return
             }
         }
-        if (pickedNeural && voice.isNullOrEmpty()) return
         val preferFemale = KittenTts.preferFemale(voice)
         val lang = Locale.getDefault().language
         val best = runCatching { engine.voices.orEmpty() }.getOrDefault(emptySet())
@@ -105,8 +139,11 @@ class Voice(private val context: Context) {
                     .thenBy {
                         val n = it.name.lowercase()
                         when (preferFemale) {
-                            true -> if (n.contains("female") || n.contains("f0") || n.contains("sfg")) 0 else 1
-                            false -> if (n.contains("male") || n.contains("m0") || n.contains("sid")) 0 else 1
+                            true -> if (Regex("""(^|[^a-z])female([^a-z]|$)""").containsMatchIn(n) || n.contains("f0") || n.contains("sfg")) 0 else 1
+                            false -> if (
+                                (n.contains("male") && !n.contains("female")) ||
+                                    n.contains("m0") || n.contains("sid")
+                            ) 0 else 1
                             null -> 0
                         }
                     }
@@ -115,7 +152,7 @@ class Voice(private val context: Context) {
             .firstOrNull()
         if (best != null) {
             engine.voice = best
-            if (voice.isNullOrEmpty()) pickedNeural = true
+            lastVoiceKey = key
         }
     }
 
@@ -123,6 +160,8 @@ class Voice(private val context: Context) {
         player?.runCatching { stop(); release() }
         player = null
         tts?.stop()
+        speakDone?.complete(Unit)
+        speakDone = null
     }
 
     companion object {

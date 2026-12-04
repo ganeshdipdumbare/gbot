@@ -136,15 +136,20 @@ export const api = {
   updateBot: (id: string, b: Partial<Bot>) => req<Bot>("PATCH", bot(id), b),
   archiveBot: (id: string) => req("DELETE", bot(id)),
   messages: (id: string, before?: string) => req<{ messages: Message[] }>("GET", `${bot(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-  send: (id: string, text: string, attachments?: string[]) => req<Message>("POST", `${bot(id)}/messages`, { text, attachments }),
+  send: (id: string, text: string, attachments?: string[], attachmentNames?: Record<string, string>) =>
+    req<Message>("POST", `${bot(id)}/messages`, { text, attachments, attachmentNames }),
   uploadAttachment: async (file: File) => {
     const body = new FormData();
     body.append("file", file);
-    const res = await fetch("/api/attachments", { method: "POST", credentials: "same-origin", headers: { "X-GBot": "1" }, body });
+    const res = await fetch("/api/attachments", {
+      method: "POST", credentials: "same-origin", headers: { "X-GBot": "1" }, body,
+      signal: AbortSignal.timeout(60_000),
+    });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new ApiError(res.status, data.error ?? "Upload failed");
     return data as { blob: string; mime: string; name: string; size: number; kind: string };
   },
+
   stop: (id: string) => req("POST", `${bot(id)}/stop`, {}),
   queue: (id: string) => req<{ items: QueueItem[] }>("GET", `${bot(id)}/queue`),
   groupQueue: (id: string) => req<{ items: QueueItem[] }>("GET", `/api/groups/${id}/queue`),
@@ -198,7 +203,8 @@ export const api = {
   createGroup: (b: { name: string; botIds: string[] }) => req<Group>("POST", "/api/groups", b),
   archiveGroup: (id: string) => req("DELETE", `/api/groups/${id}`),
   groupMessages: (id: string, before?: string) => req<{ messages: Message[] }>("GET", `/api/groups/${id}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`),
-  sendGroup: (id: string, text: string, attachments?: string[]) => req<Message>("POST", `/api/groups/${id}/messages`, { text, attachments }),
+  sendGroup: (id: string, text: string, attachments?: string[], attachmentNames?: Record<string, string>) =>
+    req<Message>("POST", `/api/groups/${id}/messages`, { text, attachments, attachmentNames }),
   stopGroup: (id: string) => req("POST", `/api/groups/${id}/stop`, {}),
 
   voice: () => req<VoiceInfo>("GET", "/api/voice"),

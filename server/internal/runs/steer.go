@@ -166,6 +166,12 @@ func (r *Runtime) deliverSteered(rc *runCtx, e *kritrim.ToolEvent) {
 		if strings.TrimSpace(text) == "" {
 			text = j.steerText
 		}
+		if j.FileNotes != "" {
+			text += j.FileNotes
+		}
+		if len(j.Images) > 0 {
+			text += "\n[The person also attached picture(s) with this message; they were available when the message was first queued.]"
+		}
 		if j.Untrusted {
 			rc.taint()
 		}

@@ -243,7 +243,7 @@ class LocalApi(
     override suspend fun messages(id: String, before: String?): MessagesResp =
         withContext(Dispatchers.IO) { MessagesResp(db.messages(id, before)) }
 
-    override suspend fun send(id: String, text: String, attachments: List<String>?): Message = withContext(Dispatchers.IO) {
+    override suspend fun send(id: String, text: String, attachments: List<String>?, attachmentNames: Map<String, String>?): Message = withContext(Dispatchers.IO) {
         val bot = db.bot(id) ?: throw IllegalStateException("That bot is gone")
         val meta = resolveLocalAttachments(attachments)
         val content = text.ifBlank { localPlaceholder(meta) }
@@ -270,12 +270,15 @@ class LocalApi(
         val id = "loc_" + UUID.randomUUID().toString().replace("-", "").take(16)
         val dir = File(ctx.filesDir, "attachments").apply { mkdirs() }
         File(dir, id).writeBytes(bytes)
+        val name = filename.ifBlank { "file" }
+        // Keep the declared MIME and name beside the bytes for later notes.
+        File(dir, "$id.meta").writeText("$mime\n$name")
         val kind = when {
             mime.startsWith("image/") -> "image"
             mime.startsWith("video/") -> "video"
             else -> "file"
         }
-        AttachmentMeta(blob = id, mime = mime, name = filename.ifBlank { "file" }, size = bytes.size, kind = kind)
+        AttachmentMeta(blob = id, mime = mime, name = name, size = bytes.size, kind = kind)
     }
 
     override suspend fun stop(id: String) = brain.cancel(id)
@@ -287,12 +290,11 @@ class LocalApi(
         return ids.distinct().map { id ->
             val f = File(dir, id)
             if (!f.isFile) throw IllegalArgumentException("attachment not found")
-            val mime = when {
-                id.isNotEmpty() -> guessMime(f)
-                else -> "application/octet-stream"
-            }
+            val metaLines = runCatching { File(dir, "$id.meta").readLines() }.getOrDefault(emptyList())
+            val mime = metaLines.getOrNull(0)?.takeIf { it.isNotBlank() } ?: guessMime(f)
+            val name = metaLines.getOrNull(1)?.takeIf { it.isNotBlank() } ?: "file"
             AttachmentMeta(
-                blob = id, mime = mime, name = "file", size = f.length().toInt(),
+                blob = id, mime = mime, name = name, size = f.length().toInt(),
                 kind = when {
                     mime.startsWith("image/") -> "image"
                     mime.startsWith("video/") -> "video"
@@ -518,7 +520,7 @@ class LocalApi(
     override suspend fun groupMessages(id: String, before: String?): MessagesResp =
         withContext(Dispatchers.IO) { MessagesResp(db.messages("g:$id", before)) }
 
-    override suspend fun sendGroup(id: String, text: String, attachments: List<String>?): Message = withContext(Dispatchers.IO) {
+    override suspend fun sendGroup(id: String, text: String, attachments: List<String>?, attachmentNames: Map<String, String>?): Message = withContext(Dispatchers.IO) {
         val g = db.group(id) ?: throw IllegalStateException("That group is gone")
         val meta = resolveLocalAttachments(attachments)
         val content = text.ifBlank { localPlaceholder(meta) }
@@ -535,9 +537,10 @@ class LocalApi(
             content = content, createdAt = Instant.now().toString(), data = data,
         )
         db.putMessage(m)
-        val prompt = (text.ifBlank { content }) + localFileNotes(meta)
+        val mentionText = text.ifBlank { content }
+        val prompt = mentionText + localFileNotes(meta)
         val members = g.botIds.mapNotNull { db.bot(it) }
-        val targets = members.filter { Mentions.matches(prompt, it.name) }.ifEmpty { members.take(1) }
+        val targets = members.filter { Mentions.matches(mentionText, it.name) }.ifEmpty { members.take(1) }
         targets.forEach { brain.launchGroup(g, it, prompt, 0) }
         m
     }

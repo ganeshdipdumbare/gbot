@@ -326,7 +326,102 @@ func (r *Runtime) jobFromQueue(ctx context.Context, q *store.QueueItem) (*Job, e
 			j.Decisions = d
 		}
 	}
+	r.reloadJobAttachments(ctx, j)
 	return j, nil
+}
+
+// reloadJobAttachments rebuilds Images/FileNotes from the chat row after a
+// restart, when the in-memory Job was lost.
+func (r *Runtime) reloadJobAttachments(ctx context.Context, j *Job) {
+	if j == nil || j.Bot == nil || (len(j.Images) > 0 || j.FileNotes != "") {
+		return
+	}
+	var msgs []*store.Message
+	var err error
+	if j.Group != nil {
+		msgs, err = r.store.ListGroupMessages(ctx, j.Group.ID, nil, 12)
+	} else if j.For != "" {
+		msgs, err = r.store.ListMessages(ctx, j.Bot.ID, j.For, nil, 12)
+	}
+	if err != nil || len(msgs) == 0 {
+		return
+	}
+	var pick *store.Message
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != "user" || m.Data == nil || m.Data["attachments"] == nil {
+			continue
+		}
+		if j.Prompt == "" || m.Content == j.Prompt || strings.HasPrefix(j.Prompt, m.Content) || m.Content == "" {
+			pick = m
+			break
+		}
+		if pick == nil {
+			pick = m // newest with attachments as fallback
+		}
+	}
+	if pick == nil {
+		return
+	}
+	{
+		m := pick
+		raw := m.Data["attachments"]
+		ids := attachmentIDs(raw)
+		if len(ids) == 0 {
+			return
+		}
+		var blobs []store.Blob
+		var notes strings.Builder
+		for _, id := range ids {
+			b, err := r.store.Blob(ctx, id)
+			if err != nil {
+				continue
+			}
+			kind := "file"
+			if strings.HasPrefix(b.Mime, "image/") {
+				kind = "image"
+			} else if strings.HasPrefix(b.Mime, "video/") {
+				kind = "video"
+			}
+			switch kind {
+			case "image":
+				blobs = append(blobs, *b)
+			case "video":
+				notes.WriteString("\n[The person attached a video (" + b.Mime + ").]")
+			default:
+				if strings.HasPrefix(b.Mime, "text/") || b.Mime == "application/json" {
+					text := string(b.Bytes)
+					if len(text) > 8000 {
+						text = text[:8000] + "…"
+					}
+					notes.WriteString("\n[Attached file contents (" + b.Mime + "):\n" + text + "\n]")
+				} else {
+					notes.WriteString("\n[The person attached a file (" + b.Mime + ").]")
+				}
+			}
+		}
+		j.Images = ImagesFromBlobs(blobs)
+		j.FileNotes = notes.String()
+		return
+	}
+}
+
+func attachmentIDs(raw any) []string {
+	list, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	var ids []string
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if id, ok := m["blob"].(string); ok && id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // ClearChat wipes one person's chat with a bot and starts it fresh: the

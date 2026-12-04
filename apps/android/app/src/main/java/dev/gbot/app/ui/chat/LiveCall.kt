@@ -137,7 +137,30 @@ class LiveCallController(
             }
             override fun onError(error: Int) {
                 finishListen()
-                if (restart && active) listen()
+                if (!restart || !active) return
+                when (error) {
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                        this@LiveCallController.error = "Microphone permission is needed"
+                        hangUp()
+                    }
+                    SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                        app.scope.launch {
+                            delay(800)
+                            if (restart && active) listen()
+                        }
+                    }
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                        this@LiveCallController.error = "Speech recognition needs a network"
+                        app.scope.launch {
+                            delay(1500)
+                            if (restart && active) listen()
+                        }
+                    }
+                    else -> app.scope.launch {
+                        delay(400)
+                        if (restart && active) listen()
+                    }
+                }
             }
             override fun onRmsChanged(rmsdB: Float) { level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -200,7 +223,8 @@ fun rememberLiveCall(
     call.onStop = onStop
     LaunchedEffect(busy) { call.setBusy(busy) }
     LaunchedEffect(chatKey) {
-        app.live.events.collect { e ->
+        // Events.bus covers server SSE and local-mode LocalBrain emits.
+        app.events.bus.collect { e ->
             if (!call.active) return@collect
             if (e.s("type") != "message_done") return@collect
             val d = e["data"] as? kotlinx.serialization.json.JsonObject ?: return@collect

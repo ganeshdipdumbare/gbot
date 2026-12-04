@@ -49,7 +49,19 @@ export function Composer({ placeholder, busy, mentionable, onSend, onStop, autoF
     el.style.height = "0px";
     el.style.height = Math.min(el.scrollHeight, 220) + "px";
   }, [text]);
-  useEffect(() => () => { attachments.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl)); }, [attachments]);
+  // Revoke only on unmount, or when a chip is removed — not on every append.
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
+  useEffect(() => () => {
+    attachmentsRef.current.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
+  }, []);
+  const removeAttach = (blob: string) => {
+    setAttachments((a) => {
+      const hit = a.find((x) => x.blob === blob);
+      if (hit?.previewUrl) URL.revokeObjectURL(hit.previewUrl);
+      return a.filter((x) => x.blob !== blob);
+    });
+  };
 
   const suggestions = useMemo<Suggestion[]>(() => {
     const at = /(^|\s)@([^@\n]*)$/.exec(text);
@@ -75,6 +87,7 @@ export function Composer({ placeholder, busy, mentionable, onSend, onStop, autoF
     const t = text.trim();
     const atts = attachments;
     setText("");
+    attachments.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
     setAttachments([]);
     setHop((h) => h + 1);
     onSend(t, atts.length ? atts : undefined);
@@ -115,14 +128,6 @@ export function Composer({ placeholder, busy, mentionable, onSend, onStop, autoF
     } finally {
       setUploading(false);
     }
-  };
-
-  const removeAttach = (blob: string) => {
-    setAttachments((a) => {
-      const hit = a.find((x) => x.blob === blob);
-      if (hit?.previewUrl) URL.revokeObjectURL(hit.previewUrl);
-      return a.filter((x) => x.blob !== blob);
-    });
   };
 
   const listening = dictation.state === "listening";

@@ -11,6 +11,8 @@ import dev.gbot.app.net.Presence
 import dev.gbot.app.net.QueueItem
 import dev.gbot.app.net.json
 import dev.gbot.app.net.s
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -20,9 +22,14 @@ import kotlinx.serialization.json.jsonObject
  * so does the on-device brain, so both render exactly alike.
  */
 class Events(private val store: Store, private val alerts: Alerts) {
+    private val _bus = MutableSharedFlow<JsonObject>(extraBufferCapacity = 64)
+    /** Every event, server or local — for call UI and other live listeners. */
+    val bus = _bus.asSharedFlow()
+
     private inline fun <reified T> JsonObject.data(): T? = this["data"]?.let { runCatching { json.decodeFromJsonElement<T>(it) }.getOrNull() }
 
     fun handle(e: JsonObject) {
+        _bus.tryEmit(e)
         val botId = e.s("botId")
         val groupId = e.s("groupId")
         when (e.s("type")) {

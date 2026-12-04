@@ -926,14 +926,15 @@ func (s *Server) sendGroupMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text        string   `json:"text"`
-		Attachments []string `json:"attachments"`
+		Text            string            `json:"text"`
+		Attachments     []string          `json:"attachments"`
+		AttachmentNames map[string]string `json:"attachmentNames"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
 	body.Text = strings.TrimSpace(body.Text)
-	meta, imgs, notes, errMsg := s.resolveAttachments(r, body.Attachments)
+	meta, imgs, notes, errMsg := s.resolveAttachments(r, body.Attachments, body.AttachmentNames)
 	if errMsg != "" {
 		writeErr(w, 400, errMsg)
 		return

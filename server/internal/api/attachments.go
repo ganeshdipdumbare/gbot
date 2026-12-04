@@ -128,7 +128,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 
 // resolveAttachments checks the caller owns each blob and builds message metadata
 // plus optional image bytes and file notes for the model.
-func (s *Server) resolveAttachments(r *http.Request, ids []string) (meta []AttachmentMeta, images []store.Blob, notes string, errMsg string) {
+func (s *Server) resolveAttachments(r *http.Request, ids []string, names map[string]string) (meta []AttachmentMeta, images []store.Blob, notes string, errMsg string) {
 	if len(ids) == 0 {
 		return nil, nil, "", ""
 	}
@@ -148,7 +148,15 @@ func (s *Server) resolveAttachments(r *http.Request, ids []string) (meta []Attac
 		if err != nil || b.User != u.ID {
 			return nil, nil, "", "attachment not found"
 		}
-		m := AttachmentMeta{Blob: b.ID, Mime: b.Mime, Size: len(b.Bytes), Kind: attachmentKind(b.Mime), Name: "file"}
+		name := strings.TrimSpace(names[id])
+		if name == "" {
+			name = "file"
+		}
+		name = path.Base(name)
+		if name == "." || name == "/" {
+			name = "file"
+		}
+		m := AttachmentMeta{Blob: b.ID, Mime: b.Mime, Size: len(b.Bytes), Kind: attachmentKind(b.Mime), Name: name}
 		meta = append(meta, m)
 		switch m.Kind {
 		case "image":
@@ -163,7 +171,7 @@ func (s *Server) resolveAttachments(r *http.Request, ids []string) (meta []Attac
 					break
 				}
 				if len(text) > 8000 {
-					text = text[:8000] + "…"
+					text = truncateUTF8(text, 8000) + "…"
 				}
 				note.WriteString("\n[Attached file contents (" + b.Mime + "):\n" + text + "\n]")
 			} else {
@@ -172,6 +180,17 @@ func (s *Server) resolveAttachments(r *http.Request, ids []string) (meta []Attac
 		}
 	}
 	return meta, images, note.String(), ""
+}
+
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 func formatSize(n int) string {

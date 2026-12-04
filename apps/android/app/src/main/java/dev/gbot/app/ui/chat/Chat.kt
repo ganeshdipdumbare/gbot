@@ -118,7 +118,7 @@ fun ChatScreen(nav: NavHostController, key: ChatKey, prefill: String = "") {
     }
     // Read finished replies aloud for bots that have it on.
     LaunchedEffect(key) {
-        app.live.events.collect { e ->
+        app.events.bus.collect { e ->
             if (e.s("type") != "message_done") return@collect
             val d = e["data"] as? kotlinx.serialization.json.JsonObject ?: return@collect
             if (d.s("role") != "bot") return@collect

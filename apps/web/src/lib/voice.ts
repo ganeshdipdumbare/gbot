@@ -97,15 +97,25 @@ export async function speak(text: string, voice?: string) {
   const v = await voiceInfo();
   if (v.speak) {
     const blob = await api.speak(t, voice);
-    audio = new Audio(URL.createObjectURL(blob));
-    await audio.play();
+    const url = URL.createObjectURL(blob);
+    audio = new Audio(url);
+    await new Promise<void>((resolve, reject) => {
+      if (!audio) return resolve();
+      audio.onended = () => { URL.revokeObjectURL(url); resolve(); };
+      audio.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Couldn't play reply")); };
+      audio.play().catch(reject);
+    });
     return;
   }
   const u = new SpeechSynthesisUtterance(t);
   const match = speechSynthesis.getVoices().find((x) => x.name === voice);
   if (match) u.voice = match;
   u.rate = 1.03;
-  speechSynthesis.speak(u);
+  await new Promise<void>((resolve) => {
+    u.onend = () => resolve();
+    u.onerror = () => resolve();
+    speechSynthesis.speak(u);
+  });
 }
 
 export function stopSpeaking() {

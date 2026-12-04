@@ -144,6 +144,15 @@ fun Composer(
         else toggleMic()
     }
 
+    fun fileDisplayName(uri: Uri): String {
+        val fromCols = runCatching {
+            ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull()
+        return fromCols?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+    }
+
     fun uploadUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         val room = MAX_ATTACH - attachments.size
@@ -152,10 +161,23 @@ fun Composer(
             uploading = true
             try {
                 for (uri in uris.take(room)) {
-                    val name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+                    val name = fileDisplayName(uri)
                     val mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
-                    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: continue
-                    val meta = app.api.uploadAttachment(bytes, name, mime)
+                    val meta = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val max = (8 shl 20) + 1
+                        val bytes = ctx.contentResolver.openInputStream(uri)?.use { inp ->
+                            val limited = ByteArray(max)
+                            var n = 0
+                            while (n < limited.size) {
+                                val r = inp.read(limited, n, limited.size - n)
+                                if (r < 0) break
+                                n += r
+                            }
+                            if (n > (8 shl 20)) throw IllegalArgumentException("file too large")
+                            limited.copyOf(n)
+                        } ?: return@withContext null
+                        app.api.uploadAttachment(bytes, name, mime)
+                    } ?: continue
                     attachments = attachments + meta
                 }
             } catch (e: Exception) {

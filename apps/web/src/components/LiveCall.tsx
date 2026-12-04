@@ -40,6 +40,7 @@ export function useLiveCall({ chatKey, botVoice, onSendText, onStop, busy }: {
   }, []);
 
   const listen = useCallback(() => {
+    if (!restart.current) return;
     const Ctor = browserSR();
     if (!Ctor) {
       setError("Voice calls need speech recognition in this browser");
@@ -52,6 +53,7 @@ export function useLiveCall({ chatKey, botVoice, onSendText, onStop, busy }: {
     s.interimResults = true;
     s.lang = navigator.language;
     s.onresult = (e) => {
+      if (!restart.current) return;
       let final = "";
       for (let i = 0; i < e.results.length; i++) {
         const r = e.results[i];
@@ -75,7 +77,7 @@ export function useLiveCall({ chatKey, botVoice, onSendText, onStop, busy }: {
         setTimeout(() => { if (restart.current) listen(); }, 280);
       }
     };
-    s.onerror = () => { setPhase("listening"); };
+    s.onerror = () => { if (restart.current) setPhase("listening"); };
     try {
       s.start();
       sr.current = s;
@@ -110,6 +112,7 @@ export function useLiveCall({ chatKey, botVoice, onSendText, onStop, busy }: {
         setPhase("listening");
         listen();
       }).catch(() => {
+        if (!restart.current) return;
         setPhase("listening");
         listen();
       });
