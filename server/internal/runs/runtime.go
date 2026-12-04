@@ -1248,9 +1248,37 @@ func (r *Runtime) handoff(j *Job, reply string) {
 func (r *Runtime) groupHistory(ctx context.Context, j *Job, who *store.User) ([]kritrim.Message, string, []string) {
 	msgs, _ := r.store.ListGroupMessages(ctx, j.Group.ID, nil, 40)
 	names := map[string]string{}
+	hist, theirs := r.groupView(ctx, j, who, msgs, names)
+	if j.Prompt != "" {
+		// Not from the transcript, e.g. another bot's reply.
+		return hist, j.Prompt, theirs
+	}
+	if j.MessageID != "" {
+		if out, line, ok := r.groupCutAt(ctx, j, who, msgs, names); ok {
+			_, links := r.groupView(ctx, j, who, msgs[:groupSourceIndex(msgs, j.MessageID)+1], names)
+			return out, line, links
+		}
+		// Source left the newest window: page a window that ends at it so
+		// history stays chronologically before that turn (never after).
+		if src, err := r.store.GetMessage(ctx, j.MessageID); err == nil && src.GroupID == j.Group.ID {
+			end := src.CreatedAt.Add(time.Millisecond)
+			page, _ := r.store.ListGroupMessages(ctx, j.Group.ID, &end, 40)
+			if out, line, ok := r.groupCutAt(ctx, j, who, page, names); ok {
+				_, links := r.groupView(ctx, j, who, page[:groupSourceIndex(page, j.MessageID)+1], names)
+				return out, line, links
+			}
+			return nil, who.Name + ": " + src.Content, nil
+		}
+	}
+	if len(hist) == 0 || hist[len(hist)-1].Role != kritrim.RoleUser {
+		return hist, "(Your turn. Reply if you have something useful to add; otherwise reply with a short acknowledgement.)", theirs
+	}
+	last := hist[len(hist)-1].Content
+	return hist[:len(hist)-1], last, theirs
+}
+
+func (r *Runtime) groupView(ctx context.Context, j *Job, who *store.User, msgs []*store.Message, names map[string]string) ([]kritrim.Message, []string) {
 	var hist []kritrim.Message
-	// Links the person wrote in this chat: web_fetch may read them. A bot's
-	// message in the group can't vouch for a link.
 	var theirs []string
 	for _, m := range msgs {
 		if m.Role != "user" && m.Role != "bot" {
@@ -1274,45 +1302,17 @@ func (r *Runtime) groupHistory(ctx context.Context, j *Job, who *store.User) ([]
 		}
 		hist = append(hist, kritrim.Message{Role: kritrim.RoleUser, Content: speaker + ": " + m.Content})
 	}
-	if j.Prompt != "" {
-		// Not from the transcript, e.g. another bot's reply.
-		return hist, j.Prompt, theirs
+	return hist, theirs
+}
+
+func (r *Runtime) groupCutAt(ctx context.Context, j *Job, who *store.User, msgs []*store.Message, names map[string]string) ([]kritrim.Message, string, bool) {
+	idx := groupSourceIndex(msgs, j.MessageID)
+	if idx < 0 {
+		return nil, "", false
 	}
-	if j.MessageID != "" {
-		if idx := groupSourceIndex(msgs, j.MessageID); idx >= 0 {
-			line := who.Name + ": " + msgs[idx].Content
-			var out []kritrim.Message
-			for _, m := range msgs[:idx] {
-				if m.Role != "user" && m.Role != "bot" {
-					continue
-				}
-				if m.Role == "bot" && m.BotID == j.Bot.ID {
-					out = append(out, kritrim.Message{Role: kritrim.RoleAssistant, Content: m.Content})
-					continue
-				}
-				sp := who.Name
-				if m.Role == "bot" {
-					if names[m.BotID] == "" {
-						if mb, err := r.store.GetBot(ctx, j.Group.SpaceID, m.BotID); err == nil {
-							names[m.BotID] = mb.Name
-						}
-					}
-					sp = names[m.BotID]
-				}
-				out = append(out, kritrim.Message{Role: kritrim.RoleUser, Content: sp + ": " + m.Content})
-			}
-			return out, line, theirs
-		}
-		// Source fell outside the list window; still answer that row's text.
-		if src, err := r.store.GetMessage(ctx, j.MessageID); err == nil && src.GroupID == j.Group.ID {
-			return hist, who.Name + ": " + src.Content, theirs
-		}
-	}
-	if len(hist) == 0 || hist[len(hist)-1].Role != kritrim.RoleUser {
-		return hist, "(Your turn. Reply if you have something useful to add; otherwise reply with a short acknowledgement.)", theirs
-	}
-	last := hist[len(hist)-1].Content
-	return hist[:len(hist)-1], last, theirs
+	line := who.Name + ": " + msgs[idx].Content
+	out, _ := r.groupView(ctx, j, who, msgs[:idx], names)
+	return out, line, true
 }
 
 func groupSourceIndex(msgs []*store.Message, id string) int {
