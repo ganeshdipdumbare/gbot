@@ -207,7 +207,7 @@ class PhoneParityTest {
             val search = ToolSchema("web_search", "search", buildJsonObject {})
 
             val answer = providers.run(
-                p, "m1", "be useful", emptyList(), "find flights", listOf(search),
+                p, "m1", "be useful", emptyList(), "find flights", emptyList(), listOf(search),
                 onText = {},
                 execute = { call -> ran.add(call.name); "three results" },
             )
